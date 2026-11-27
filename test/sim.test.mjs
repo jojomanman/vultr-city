@@ -46,7 +46,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   c.damage = 0.5; c.fire = null;   // patched up: this block is about the controls, the fire is tested below
   run(sim, 2); tap(); run(sim, 1);
   check('enter again gets out when stopped', !P.car && P.state === 'idle');
-  P.body.setTranslation({ x: c.x - c.T.hx - 0.7, y: 0.2, z: c.z }, true); sim.step(); tap(); run(sim, 2);
+  const off = c.T.hx + 0.7;   // the car's right side (local -x), whatever way the crash left it facing
+  P.body.setTranslation({ x: c.x - Math.cos(c.h) * off, y: 0.2, z: c.z + Math.sin(c.h) * off }, true); sim.step(); tap(); run(sim, 2);
   check('the passenger door works too', P.car === c && P.state === 'driving');
 }
 { // guns: a straight ray along the aim, no lock-on

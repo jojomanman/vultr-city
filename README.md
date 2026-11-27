@@ -104,6 +104,23 @@ manholes; the beach has wind ripples and a wet band at the waterline. Phones (co
 What explodes: a grenade (2.2 s fuse, lands about 13 m ahead), a red fuel barrel that is shot, rammed or caught in a
 blast, and any car damaged to 100 % (burns 4 s first). A blast throws people and cars and sets off barrels in reach.
 
+Driving (round 6, `CAR_TYPES` in sim.js, all on the server so every player sees the same cars): four types with their own
+springs, lean, grip curve and power. Rapier's ray-cast wheels push at the centre of mass, so lean, squat and dive are added as
+a weight-transfer torque; a tyre past its peak slip angle drops to `slide` of its grip, and power on a rear-driven car takes
+rear grip, so slides hold until caught. A hard hit spins the car (its own yaw change doubled, tyres loose for up to 1.2 s)
+and from about 20 km/h of jolt tears off a bumper or a door (event `part`, drawn tumbling in gfx.js). F at speed bails out:
+above 8 m/s it is a ragdoll tumble, the car rolls on driverless (event `bail`). Chase camera on a spring with pull-back,
+FOV kick on acceleration and crash shake (gfx.js); engine, tyre squeal and crunch synthesized in `static/sound.js`.
+`node test/handling.mjs [type]` (crib-pc: about 1 min of CPU) prints each type's feel; 27 Nov 19:10:
+| type | 0-100 s | top km/h | 80-0 m | lean at 50 km/h | rear lets go from | handbrake slip |
+|---|---|---|---|---|---|---|
+| sport (RWD) | 4.2 | 223 | 22 | 0.8 deg | 70 km/h | 29 deg |
+| sedan (FWD) | 8.5 | 158 | 29 | 2.4 deg | 110 km/h | 15 deg |
+| suv (AWD) | 10.0 | 151 | 33 | 3.5 deg | never (understeers) | 12 deg |
+| truck (RWD, 3.4 t) | 14.3 | 119 | 38 | 3.7 deg | never (understeers) | 10 deg |
+Browser scene `test/scenes/drive.js` (`?human=1&car=sport|sedan|suv|truck`): launch, handbrake slide, crash, bail out;
+stills `shots/r6-drive-*.jpg`.
+
 Run: `.venv/bin/python app.py` (127.0.0.1:8620, `CITY_HOST`/`CITY_PORT`). Live on the Vultr VM as `vultr-city.service`:
 https://70-34-215-60.sslip.io/city/ (deploy the committed HEAD with `/opt/agent/projects/demos/deploy.sh city`).
 Install or redeploy on a fresh VM, as root from this directory: `VULTR_INFERENCE_KEY=... sh install.sh`
