@@ -150,6 +150,11 @@ export async function createGfx(canvas, sim) {
       } else if (e.type === 'hit') {
         for (let i = 0; i < 7; i++) sparks.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.5) * 4, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.22, size: e.kick ? 0.11 : 0.08, r: 6, g: 5.4, b: 4, a: 1, grav: 6 });
         shake = Math.min(1, shake + 0.25);
+      } else if (e.type === 'shot') {   // muzzle flash, a tracer of short-lived sparks along the line, sparks where it lands
+        for (let i = 0; i < 5; i++) sparks.emit({ x: e.fx, y: e.fy, z: e.fz, vx: (Math.random() - 0.5) * 3, vy: Math.random() * 2, vz: (Math.random() - 0.5) * 3, life: 0.07, size: 0.16, r: 12, g: 9, b: 4, a: 1, grav: 0 });
+        for (let i = 1; i < 10; i++) sparks.emit({ x: e.fx + (e.x - e.fx) * i / 10, y: e.fy + (e.y - e.fy) * i / 10, z: e.fz + (e.z - e.fz) * i / 10, vx: 0, vy: 0, vz: 0, life: 0.09, size: 0.05, r: 10, g: 8, b: 4, a: 1, grav: 0 });
+        for (let i = 0; i < 9; i++) sparks.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.5) * 5, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 5, life: 0.25, size: 0.07, r: 7, g: 1.2, b: 0.8, a: 1, grav: 8 });
+        shake = Math.min(1, shake + 0.15);
       }
     }
     for (const c of sim.cars) {

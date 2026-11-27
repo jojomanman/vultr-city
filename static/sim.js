@@ -94,7 +94,7 @@ export async function createSim(R, { seed = 7 } = {}) {
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], player: null, events: [], time: 0, cash: 0, mode: 'ai', act: null, feed: [],
     human: { mx: 0, mz: 0, run: false, punch: false, kick: false, enter: false, steer: 0, throttle: 0, brake: 0, handbrake: false },
-    stats: { kos: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 },
+    stats: { kos: 0, shots: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 },
     drive: null, ext: null };   // drive = {s, plan} for an outside controller; ext = its latest answer (null: built-in v0)
 
   // ---- static world -------------------------------------------------------------------------------------
@@ -326,6 +326,15 @@ export async function createSim(R, { seed = 7 } = {}) {
       return;
     }
   }
+  const GUN_RANGE = 22, GUN_DAMAGE = 34;   // two or three rounds put a person down
+  function clearShot(p, o) { const n = Math.ceil(hyp(o.x - p.x, o.z - p.z)); for (let i = 1; i < n; i++) if (blocked(p.x + (o.x - p.x) * i / n, p.z + (o.z - p.z) * i / n, 0.1)) return false; return true; }
+  function fire(p, o) {
+    const d = hyp(o.x - p.x, o.z - p.z) || 1, nx = (o.x - p.x) / d, nz = (o.z - p.z) / d;
+    o.hp -= GUN_DAMAGE; o.lastHit = sim.time; sim.stats.shots++;
+    sim.events.push({ type: 'shot', fx: p.x + nx * 0.5, fy: p.y + 1.4, fz: p.z + nz * 0.5, x: o.x, y: o.y + 1.3, z: o.z });
+    if (o.hp <= 0) { knock(o, nx * 5, 1.8, nz * 5); knockedOut(o); } else { o.state = 'stagger'; o.t = 0; o.strike = null; o.push = { x: nx * 1.5, z: nz * 1.5 }; }
+    provoke(o);
+  }
   function knockedOut(o) { const loot = o.wallet; o.wallet = 0; sim.cash += loot; sim.stats.kos++; say(`knocked out ${o.id}, took $${loot}`); sim.events.push({ type: 'cash', amount: loot }); }
   /* Violence has witnesses: the victim and anyone tough nearby fight back, everyone else runs. */
   function provoke(victim) {
@@ -382,13 +391,13 @@ export async function createSim(R, { seed = 7 } = {}) {
     const car = sim.cars.find(c => c.id === key), ped = sim.peds.find(p => p.id === key), place = PLACES.find(p => p.name === key);
     return car ? { kind: 'car', car } : ped ? { kind: 'ped', ped } : place ? { kind: 'place', place, x: place.x, z: place.z } : null;
   }
-  const ACTIONS = ['walk_to', 'run_to', 'attack', 'enter_vehicle', 'exit_vehicle', 'drive_to', 'ram', 'flee', 'wait'];
+  const ACTIONS = ['walk_to', 'run_to', 'attack', 'shoot', 'enter_vehicle', 'exit_vehicle', 'drive_to', 'ram', 'flee', 'wait'];
   sim.setAction = ({ action, target, speed }) => {
     const P = sim.player, tgt = resolve(target), a = { name: action, target: tgt && (tgt.car?.id || tgt.ped?.id || tgt.place?.name) || null, tgt, speed: clamp(+speed || 50, 10, 140), status: 'running', t: 0, why: '' };
     const fail = why => { a.status = 'failed'; a.why = why; };
     if (!ACTIONS.includes(action)) fail(`unknown action, use one of ${ACTIONS.join(', ')}`);
     else if (['walk_to', 'run_to', 'drive_to'].includes(action) && !tgt) fail('unknown target, use an id from cars, people or places');
-    else if (action === 'attack' && tgt?.kind !== 'ped') fail('attack needs a person id');
+    else if ((action === 'attack' || action === 'shoot') && tgt?.kind !== 'ped') fail(`${action} needs a person id`);
     else if (action === 'enter_vehicle' && tgt?.kind !== 'car') fail('enter_vehicle needs a car id');
     else if (action === 'ram' && !(tgt?.kind === 'car' || tgt?.kind === 'ped')) fail('ram needs a car or person id');
     else if ((action === 'drive_to' || action === 'ram') && !P.car) fail('you are on foot: enter a vehicle first');
@@ -484,7 +493,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     if (!a || a.status !== 'running') { P.car ? applyControls(P.car, { brake: 1 }) : halt(P); P.v = 0; sim.drive = null; return; }
     a.t += DT;
     const done = () => { a.status = 'done'; }, fail = why => { a.status = 'failed'; a.why = why; };
-    const onFoot = ['walk_to', 'run_to', 'attack', 'enter_vehicle', 'exit_vehicle'].includes(a.name);
+    const onFoot = ['walk_to', 'run_to', 'attack', 'shoot', 'enter_vehicle', 'exit_vehicle'].includes(a.name);
     if (P.car && onFoot) {   // asked for something on foot while driving: stop and get out first
       if (a.name === 'enter_vehicle' && hyp(a.tgt.car.x - P.car.x, a.tgt.car.z - P.car.z) > 20) {   // swapping cars: drive up to the other one
         autoDrive(P, a, a.tgt.car, false);
@@ -508,6 +517,16 @@ export async function createSim(R, { seed = 7 } = {}) {
         if (o.rag) { halt(P); P.v = 0; return o.hp <= 0 ? done() : a.t > 30 ? fail('took too long') : undefined; }
         if (a.t > 30) return fail('took too long');
         if (d > 1.05) { footNav(P, o.x, o.z, 5.2); P.v = 5.2; } else { halt(P); face(P, o.x, o.z); P.v = 0; startStrike(P, o.state === 'stagger' || (a.n = (a.n || 0) + 1) % 3 === 0 ? 'kick' : 'punch'); }
+        break;
+      }
+      case 'shoot': {   // pistol, hitscan: close to range with a clear line, then a round every 0.45 s
+        const o = a.tgt.ped;
+        if (o.state === 'driving') return fail(`${o.id} is inside a car`);
+        if (o.rag) { halt(P); P.v = 0; return o.hp <= 0 ? done() : a.t > 30 ? fail('took too long') : undefined; }
+        if (a.t > 30) return fail('took too long');
+        if (hyp(o.x - P.x, o.z - P.z) > GUN_RANGE || !clearShot(P, o)) { footNav(P, o.x, o.z, 5.2); P.v = 5.2; break; }
+        halt(P); face(P, o.x, o.z); P.v = 0;
+        if ((a.cd = (a.cd || 0) - DT) <= 0) { a.cd = 0.45; fire(P, o); }
         break;
       }
       case 'enter_vehicle':
