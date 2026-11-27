@@ -7,6 +7,7 @@
 import { control as control0 } from './controller0.js';
 import { createToys, SLOTS } from './toys.js';
 import { addPolice } from './police.js';
+import { createSpecials } from './specials.js';
 
 export const ROAD_HW = 7.5, CURB = 0.13, LANE = 1.9;
 /* The layout below is authored on the round-4 grid (roads at x -84/0/84, z -48/48) and squeezed onto a tighter one
@@ -144,9 +145,9 @@ function lane(a, b) {
   return { a, b, dx, dz, len: L - 2 * m, s: { x: A[0] + dx * m + ox, z: A[1] + dz * m + oz }, e: { x: B[0] - dx * m + ox, z: B[1] - dz * m + oz } };
 }
 
-export const WIRE = 8;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
+export const WIRE = 9;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
 export async function createSim(R, { seed = 7, solo = true } = {}) {
-  const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
+  const rnd = mulberry(seed * 977 + 1), mainRnd = rnd, map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], players: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, mode: 'ai', feed: [],
@@ -431,7 +432,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
 
   // ---- people -------------------------------------------------------------------------------------------
   const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]].map(L => L.map(([x, z]) => sq(x, z)));
-  function makePed(x, z, isPlayer, id = 'you') {
+  function makePed(x, z, isPlayer, id = 'you', rnd = mainRnd) {   // specials.js passes its own stream
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, groundH(x, z) + 0.02, z).lockRotations().setCanSleep(false));
     world.createCollider(R.ColliderDesc.capsule(0.55, 0.28).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
     const p = { id: isPlayer ? id : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,
@@ -737,7 +738,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
   }
   const nearestWp = p => { const L = LOOPS[p.loop]; let b = 0; L.forEach((w, i) => { if (hyp(w[0] - p.x, w[1] - p.z) < hyp(L[b][0] - p.x, L[b][1] - p.z)) b = i; }); return b; };
-  const STATE_WORDS = { jog: 'hurrying', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you', call: 'calling the cops', sit: 'sitting on a bench', queue: 'queueing at the noodle bar' };
+  const STATE_WORDS = { jog: 'hurrying', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you', call: 'calling the cops', sit: 'sitting on a bench', queue: 'queueing at the noodle bar', ride: 'riding a bicycle' };
   const CALM = new Set(['walk', 'jog', 'shop', 'chat', 'sit', 'queue']);
   const QUEUE = [[10.6, 4], [10.6, 5.1], [10.6, 6.2], [10.6, 7.3]].map(([x, z]) => sq(x, z));   // the noodle bar counter, then the line along the kiosk wall
   /* A sitter takes the nearest free bench, a diner the noodle-bar line (four at most); both walk on for a while after. */
@@ -976,6 +977,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       world.createCollider(R.ColliderDesc.cylinder(0.45, 0.3).setMass(40).setFriction(0.8).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), body);
       sim.barrels.push({ id: 'barrel' + (sim.barrels.length + 1), body, fuse: null, gone: false, x: x + ox, y: 0.5, z: z + oz });
     }
+  // cyclists and dog walkers (specials.js), from their own random stream so nothing above moves
+  const specials = createSpecials(sim, { rnd: mulberry(seed * 31 + 5), DT, NODES, EDGES, ROAD_HW, makePed, knock, move, groundH, blocked, hyp, wrap, clamp, everyone, say });
 
   // ---- breakables: glass, crates, fences, lamp posts, hydrants -----------------------------------------------
   /* Props are real bodies where they must be (crates, poles, planks, shards), static colliders where they only
@@ -1091,7 +1094,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   sim.step = () => {
     sim.time += DT; sim.events.length = 0;
     brawl(); distract();
-    for (const p of sim.peds) if (p.state !== 'driving') p.cop ? police.copBrain(p) : pedBrain(p);
+    for (const p of sim.peds) if (p.state !== 'driving' && p.state !== 'ride') p.cop ? police.copBrain(p) : pedBrain(p);
     for (const P of sim.players) { playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
@@ -1105,6 +1108,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
     blastStep();
     propStep();
+    specials.step();
     world.step();
     for (const c of sim.cars) readCar(c);
     for (const P of sim.players) if (P.car && P.state === 'driving') sim.stats.distance += Math.abs(P.car.speed) * DT;
@@ -1152,7 +1156,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
      Delta: a person, car or barrel whose record equals the one last sent is left out; `full` (once a second and
      whenever someone joins) sends all, so a client that missed snapshots is whole again within a second.
      A mirror never steps: apply() keeps the last two samples of everything, blend() writes the pose between them. */
-  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call', 'leaving', 'off'], WEAPONS = [null, 'pistol', 'rifle', 'shotgun', 'smg', 'rocket'], STRIKES = [null, 'punch', 'kick'];
+  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call', 'leaving', 'off', 'ride'], WEAPONS = [null, 'pistol', 'rifle', 'shotgun', 'smg', 'rocket'], STRIKES = [null, 'punch', 'kick'];
   const wire = new DataView(new ArrayBuffer(16384)), bytes = new Uint8Array(wire.buffer), keys = new Map(), cm = v => clamp(Math.round(v * 100), -32768, 32767), ang = a => Math.round(wrap(a) / Math.PI * 127);
   sim.snapshot = full => {
     let o = 9;
@@ -1181,6 +1185,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const falling = everyone().filter(p => p.rag && (full || p.rag.some(b => !b.isSleeping())));   // a body at rest keeps the pose last sent
     u8(falling.length);
     for (const p of falling) { u8(p.isPlayer ? p.slot : PED0 + sim.peds.indexOf(p)); for (const b of p.rag) { const q = b.rotation(); for (const k of 'xyzw') i8(Math.round(q[k] * 127)); } }
+    specials.write({ counted: (kind, list, write) => { const at = o++; wire.setUint8(at, some(kind, list, write)); }, u8, i8, i16, cm, ang });
     return bytes.slice(0, o);
   };
   /* A mirror's ragdoll has no bodies: eleven rotations from the server (4 bytes each, sent while the body moves), blended into
@@ -1230,6 +1235,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       const k = u8(), p = k < PED0 ? sim.players.find(q => q.slot === k) : sim.peds[k - PED0], q = RAG.map(() => ({ x: i8(), y: i8(), z: i8(), w: i8() }));
       if (p?.rag) p.rag.net = [p.rag.net ? p.rag.net[1] : q, q];
     }
+    specials.read({ u8, i8, i16, rad });
     return t;
   };
   /* The pose a fraction f of the way from the sample before last to the last one (f > 1 runs on ahead when a snapshot is late). */
@@ -1245,6 +1251,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       for (let i = 0; i < c.spin.length; i++) c.spin[i] += c.speed / c.T.r * dt;
     }
     for (const p of sim.props) if (p.jet > 0) p.jet -= dt;
+    specials.blend(f);
   };
   sim.describe = (P = sim.player) => {
     const c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });
@@ -1266,7 +1273,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* NPC brains on the player AI stack (one batched planner call for many people): sim.crowd() is the table it reads, one
      line per person on foot; sim.order(id, act, target) turns its one-word answer into the same behaviours the scripted roles
      use, so a late or missing answer just leaves the scripted role running. */
-  sim.crowd = () => sim.peds.filter(p => p.state !== 'driving' && !p.cop).map(p => {   // the police steer themselves (police.js)
+  sim.crowd = () => sim.peds.filter(p => p.state !== 'driving' && p.state !== 'ride' && !p.cop).map(p => {   // the police steer themselves (police.js)
     const P = nearP(p), d = Math.round(hyp(P.x - p.x, P.z - p.z));
     return `${p.id} ${p.role} ${p.rag ? 'down' : p.state} at ${Math.round(p.x)},${Math.round(p.z)} hp ${Math.round(p.hp)}${p.tough ? ' tough' : ''} | ${P.id || '-'} ${d} m ${P.weapon || 'unarmed'}${P.state === 'driving' ? ' driving' : ''}`;
   }).join('\n');
@@ -1279,7 +1286,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     fight: (p, F) => F.isPlayer || F === NOBODY ? Object.assign(p, { state: 'fight', foe: null, t: 0 }) : fightEach(p, F),
   };
   sim.order = (id, act, target) => {   // target: a player id, or for fight a person's id
-    const p = sim.peds.find(q => q.id === id && q.state !== 'driving' && !q.rag && !q.cop);
+    const p = sim.peds.find(q => q.id === id && q.state !== 'driving' && q.state !== 'ride' && !q.rag && !q.cop);
     if (!p || !ORDERS[act]) return false;
     ORDERS[act](p, sim.players.find(q => q.id === target) || sim.peds.find(q => q.id === target && q !== p && q.state !== 'driving') || nearP(p));
     return true;

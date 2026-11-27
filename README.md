@@ -25,8 +25,28 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
 - `app.py`, `driver.py`: backend that holds the Vultr key, makes the three model calls and bounds the spend.
 - `server/world.mjs`: the one shared city: the same `sim.js` in node with every visitor as a player
   (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`); app.py runs it as a child and serves `/ws`.
+- `static/specials.js` + `specialsview.js`: cyclists and dog walkers (sim side, on the wire; and their bikes, dogs and leashes drawn from primitives).
 
 World 2 (round 6, 27 Nov): the city is compact: the layout is authored on the round-4 grid and `sq()` in sim.js squeezes it onto roads 124 x 76 m apart (was 168 x 96); anything within a sidewalk of a road keeps its distance to it, so put new hand-placed spots through `sq`/`sqx`/`sqz` too. `static/sound.js` = positional Web Audio from sim events (shot, boom, impact, honk, bail, siren) plus footsteps, engine and tyre squeal; volume slider + mute button, M key. Traffic honks when blocked, steers round people, and every 30-50 s a driver near a player looks away for 3 s and rear-ends. The ambulance (white SUV by the hotel, `c.medic`) answers anyone knocked out cold, siren + roof lights on the way (`siren` event), treats them 5 s, drives back. Stills: `test/scenes/compact.js`, `react.js`.
+
+Special people (round 6 world3, 27 Nov; Jonas 18:32 "Make some NPCs be more special. Like on bikes or with procedural dogs or really angry or fat"):
+- 4 cyclists ride the curb side of the roads (pure pursuit 5 m ahead, 18-23 km/h, a new road at each junction), ride round
+  parked cars and people standing in the way, ring (event `bell`), brake for moving traffic, sprint from nothing. Their
+  person is the rider (state `ride`, skipped by pedBrain, crowd and order), so cars run them over and fists and guns hit
+  them as anyone; whatever ends `ride` throws them off as a ragdoll (`bikefall`), the bike slides down on its side, and
+  once calm they walk back and ride on. Rider pose (actors.js): sitting clip, trunk leant, two-bone IK hips on saddle,
+  feet on the turning pedals, hands on the grips. Bike: diamond frame, 28" wheels with laced spokes, steering from yaw rate.
+- 3 dog walkers (existing walkers, so the ped order is unchanged) with dogs: heel, sniff (holds the walker back), bark
+  (players armed or running, fights, passing bikes), chase (a third of them; drags the walker), flee from shots and
+  blasts, guard a walker who is down (leash let go). The dog is a point in the sim; specialsview.js gives it walk / trot /
+  gallop footfalls with planted paws and two-bone IK legs, tail wag, ears, jaw, sniffing head; the leash is a 14-point
+  Verlet rope from the walker's left hand to the collar (falls loose when let go).
+- Heavy people: a morph target on the body mesh (actors.js `heavyMorph`: girth by bone ownership, belly, love handles,
+  seat), slower longer walk steps and a side-to-side roll; the old width stretch is gone. Sim pace was already slower.
+- Wire: after the bombs, a count + 7-byte record per changed bike (x, z, heading, lean, speed, down) and dog (x, z,
+  heading, speed, act + leash + barking); 60 bytes for all of them in a full snapshot. New events: bell, bikefall, bark.
+- Not done: dogs and bikes have no collider (cars pass through a dog), no park-path cycling, bark and bell in sound.js not listened to (headless only),
+  dogs are primitives (they read as a stylised dog up close). Scene `test/scenes/specials.js`, shots/w3-*.jpg.
 
 Multiplayer (round 6, 27 Nov): opening the page is joining the one shared city, no login. `?solo=1` (or no socket
 within 5 s) gives the old private city stepped in the browser, where the model plays by default.
@@ -104,9 +124,14 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   slow step seen before was the VPS CPU cap). Test server on the VM: unpack `git archive HEAD` somewhere and
   `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
   (the env file's own port wins over `-E`). Two-tab ragdoll scene: `test/scenes/mp7.js`.
-  TODO: p-world2 (5 conflicts: index.html, main.js, sim.js x7, world.js, sim.test; then re-place the toys' and vehicles'
-  fixed coordinates and fix the car-entry check), p-world3 on top (move the trigger release out of the comment in
-  'burning car explodes'), p-ai3, client-side prediction.
+- Round 8 (27 Nov 20:00-20:55): merged p-world2 (compact city, sound, traffic, ambulance) and p-world3 (cyclists, dogs,
+  heavy build; wire 9). Everything placed by hand stays authored on the round-4 grid: toys.js keeps its ramps, pads and
+  stands private and `createToys` squeezes them with `sq()` into `sim.ramps`, `sim.pads`, `sim.stands` (toys.js cannot
+  import `sq`: sim.js imports toys.js). Parked cars stay more than 9 m from the chop shop's door (a car stolen inside
+  that radius sells itself). Cyclists ride round ramps and launch pads at speed and creep round a parked car or a wreck
+  (`blocker` in specials.js); the East Ave pad moved 16 m on from the corner, where a cyclist had no room to swerve.
+  Browser scene `test/scenes/specials.js` (shared city, `?human=1`). Jev: `jev.service` on the jev-cpu VM has a drop-in `jev.service.d/ctx.conf`
+  (`-c 32768 -np 4` = 8192 tokens a slot, MemoryMax 8G) so the on-foot examples (5.5k tokens) fit.
 - Load, sim only (`node server/world.mjs load 50` on the VM, 4 cores, before the binary wire): tick p50 4.3 ms, p99
   9.3 ms of 16.7 ms, 161 MB.
 - Controller on Vultr with 5 analog bars (r5-bars, merged with p-ai). Measured 18:09 with deepseek-v4.1-flash: one call

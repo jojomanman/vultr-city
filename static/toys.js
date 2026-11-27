@@ -14,7 +14,7 @@ const RAMPS = [
   { x: -42, z: 52.6, h: Math.PI / 2, len: 8, w: 2.8, a: 20 },   // its lip 4 m short of the parked truck
   { x: -79.4, z: -20, h: 0, len: 7, w: 2.6, a: 15 },
 ];
-const PADS = [{ x: -42, z: 0, r: 1.6 }, { x: 30, z: -22, r: 1.6 }, { x: 79.4, z: -30, r: 2.4 }, { x: -79.4, z: 40, r: 1.8 }];   // launch pads: people and cars alike
+const PADS = [{ x: -42, z: 0, r: 1.6 }, { x: 30, z: -22, r: 1.6 }, { x: 79.4, z: -8, r: 2.4 }, { x: -79.4, z: 40, r: 1.8 }];   // launch pads: people and cars alike
 const STANDS = [['shotgun', -79.4, 24], ['smg', -38, 22], ['rocket', 42, 12], ['sticky', -56, -25], ['shotgun', 50, -14], ['smg', 79.4, 30], ['rocket', 4.6, -30], ['sticky', 30, 30]];
 const STICKIES = 4, STAND_BACK = 25, ROCKET_V = 38, BOOST = { every: 3.5, secs: 1.2, accel: 16 };
 
