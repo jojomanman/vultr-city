@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from './vendor/addons/BufferGeometryUtils.js';
 import { GLTFLoader } from './vendor/addons/GLTFLoader.js';
 import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
-import { CAR_TYPES, mulberry } from './sim.js';
+import { CAR_TYPES, DANCE, mulberry } from './sim.js';
 import { vehicleView } from './vehicles.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -423,6 +423,7 @@ function pedView(p, scene, me = false) {
       } else if (p.state === 'stagger') play('Hit_Chest', 1, '', 0.6);
       else if (p.state === 'getup') play(upT < 0.45 ? 'Crouch_Idle_Loop' : 'Idle_Loop');   // no get-up clip: the lying pose blends into a crouch, then stands
       else if (p.state === 'entering') play('Interact', 1, '', 0.6);
+      else if (!moving && (p.state === 'idle' || p.state === 'walk') && Math.max(Math.abs(p.x - DANCE.x), Math.abs(p.z - DANCE.z)) < DANCE.r) play('Dance_Loop');   // the dance floor: position is on the wire, so every screen agrees
       else if (p.weapon && !moving) play('Pistol_Aim_Neutral');
       else if (p.state === 'fight' && !moving) play('Punch_Enter', 1);
       else if (!moving) play(IDLE[p.state] || 'Idle_Loop');

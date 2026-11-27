@@ -4,7 +4,7 @@
    Layer 1 = things the wet-road mirror pass must not draw (the ground itself, the sea, ground decals). */
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
-import { ROAD_HW, CURB, RAIL_Z, EDGE_X, PIER, NODES, PLACES, roadDist, groundH, mulberry } from './sim.js';
+import { ROAD_HW, CURB, RAIL_Z, EDGE_X, PIER, DANCE, NODES, PLACES, roadDist, groundH, mulberry } from './sim.js';
 
 const NOISE = /* glsl */`
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -351,8 +351,17 @@ export function buildWorld(scene, map, U) {
   sign('PIER', 0x22e6ff, pier.x, 5.6, RAIL_Z + 1.2, Math.PI, 1.8);
   for (const s of [-1, 1]) inst(new THREE.BoxGeometry(0.25, 6.6, 0.25).translate(0, 3.3, 0), metal, [{ p: V(pier.x + s * 4.2, CURB, RAIL_Z + 1.2) }]);
 
+  // ---- the park's dance floor (sim.js DANCE): 8 x 8 lit tiles on a steel plinth, the pattern steps twice a second ----
+  const N = 2 * DANCE.r, tiles = new THREE.InstancedMesh(new THREE.BoxGeometry(0.94, 0.06, 0.94), new THREE.MeshBasicMaterial(), N * N), tm = new THREE.Matrix4();
+  for (let k = 0; k < N * N; k++) { tiles.setMatrixAt(k, tm.makeTranslation(DANCE.x - DANCE.r + 0.5 + k % N, CURB + 0.06, DANCE.z - DANCE.r + 0.5 + Math.floor(k / N))); tiles.setColorAt(k, new THREE.Color()); }
+  scene.add(tiles);
+  inst(new THREE.BoxGeometry(N + 0.4, 0.05, N + 0.4), metal, [{ p: V(DANCE.x, CURB + 0.01, DANCE.z) }]);
+  const disco = [0xff2d95, 0x22e6ff, 0x9d5cff, 0xffb020].map(c => new THREE.Color(c).multiplyScalar(2.5)), unlit = new THREE.Color(0x15121c);
+  let beat = -1;
+
   const gone = new THREE.Matrix4().makeScale(0, 0, 0), out = new Set();
   return { lamps: lampAt, glow, update(t) {
     lampAt.forEach((l, i) => { if (!l.src.dead || out.has(i)) return; out.add(i); for (const m of [...lampParts, poolMesh]) { m.setMatrixAt(m === poolMesh ? poolBase + i : i, gone); m.instanceMatrix.needsUpdate = true; } });
+    if (Math.floor(t * 2) !== beat) { beat = Math.floor(t * 2); for (let k = 0; k < N * N; k++) { const i = k % N, j = Math.floor(k / N); tiles.setColorAt(k, (i + j + beat) % 3 ? unlit : disco[(i ^ j ^ beat) & 3]); } tiles.instanceColor.needsUpdate = true; }
     wheel.rotation.z = t * 0.12; seaN.offset.set(t * 0.012, t * 0.02); fallN.offset.y = t * 0.9; } };
 }
