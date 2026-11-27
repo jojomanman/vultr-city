@@ -500,7 +500,7 @@ export async function createSim(R, { seed = 7 } = {}) {
   sim.sense = stick => {
     const P = sim.player, c = P.state === 'driving' ? P.car : null, o = c || P, key = String(stick ?? '').toLowerCase(), t = resolve(key);
     const ray = a => sight(o, o.h + a, c ? 0.2 : 1, 30);
-    const s = { driving: !!c, speed: c ? c.speed : P.v, h: o.h, aim: P.aim, rays: [ray(0.6), ray(0), ray(-0.6)], ahead: c ? ahead(c) : null, reach: P.weapon ? GUNS[P.weapon].range : 0, kind: null, want: null, dist: null };
+    const s = { driving: !!c, speed: c ? c.speed : P.v, h: o.h, aim: P.aim, rays: [ray(0.6), ray(0), ray(-0.6)], ahead: c ? ahead(c) : null, kind: null, want: null, dist: null };
     if (key in COMPASS) { s.kind = 'compass'; s.want = COMPASS[key]; }
     else if (t?.kind === 'car' && t.car === c) s.kind = 'own';
     else if (t) {

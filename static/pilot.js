@@ -2,7 +2,7 @@
    Why it exists: a model that answers in a second cannot hold a steering wheel or time a punch.
    The rule (Jonas 15:47: "totally unacceptable to have autodrive ... it must be in native controls"): no map,
    no route, no aim lock. It sees only sim.sense(): bearing and distance of the one thing the model named, three
-   wall rays, what is in the lane ahead, own speed, the reach of the gun in hand. It writes only the pad a human writes. Which way to go at
+   wall rays, what is in the lane ahead, own speed. It writes only the pad a human writes. Which way to go at
    every corner is the model's call. GAINS are the numbers to tune. */
 const DT = 1 / 60, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 export const GAINS = { steer: 1.5, damp: 0.12, speed: 0.6, brake: 0.3, wall: 1.5, look: 6 };
@@ -33,10 +33,9 @@ export function pilot(s, intent, mem, G = GAINS) {
     return pad;
   }
   if (press === 'shoot' || press === 'throw') {   // aim stick chases the bearing; the trigger goes when the sights are on
-    const off = err === null ? 0 : wrap(s.want - s.aim), far = press === 'shoot' && s.dist !== null && s.dist > s.reach - 2;
+    const off = err === null ? 0 : wrap(s.want - s.aim);
     pad.look = clamp(off * G.look, -1, 1);
-    if (far) { pad.mx = Math.sin(s.want); pad.mz = Math.cos(s.want); pad.run = true; }   // a bullet stops at the gun's reach: close in first, as stick + punch does
-    if (press === 'shoot') pad.shoot = !far && Math.abs(off) < 0.03; else pad.throw = Math.abs(off) < 0.08 && once();
+    if (press === 'shoot') pad.shoot = Math.abs(off) < 0.03; else pad.throw = Math.abs(off) < 0.08 && once();
     return pad;
   }
   if (err !== null) {
