@@ -50,6 +50,8 @@ export function createSound(sim) {
   };
 
   const play = {
+    bark(e) { const p = at(e.x, 0.5, e.z), f = 380 + Math.random() * 160; tone(env(p, 0.5, 0.14, 0.01), 0.14, 'sawtooth', f, f * 0.55); burst(env(p, 0.35, 0.12, 0.01), 0.12, 'bandpass', 900, 1.5, 500); },   // a dog: a short falling yap through the throat's noise
+    bell(e) { const p = at(e.x, 1, e.z); for (const d of [0, 0.16]) setTimeout(() => ctx && tone(env(p, 0.25, 0.5), 0.5, 'sine', 3150), d * 1000); },   // a bicycle bell: two rings
     shot(e) { const p = at(e.fx, e.fy, e.fz); burst(env(p, 1.4, 0.18), 0.18, 'bandpass', 1800, 0.6, 300); tone(env(p, 0.8, 0.09), 0.09, 'sine', 160, 50); },
     boom(e) { const p = at(e.x, e.y ?? 1, e.z); burst(env(p, 2.2, 2.2, 0.01), 2.2, 'lowpass', 900, 0.5, 60); tone(env(p, 1.6, 0.9), 0.9, 'sine', 70, 28); },
     impact(e) {

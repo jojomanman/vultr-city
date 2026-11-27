@@ -51,7 +51,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('the passenger door works too', P.car === c && P.state === 'driving');
 }
 { // guns: a straight ray along the aim, no lock-on
-  const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk');
+  const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk' && !p.dog);   // a dog walker is yanked about by the dog once shots ring out
   const put = () => { mark.body.setTranslation({ x: P.x + 10, y: 0.2, z: P.z }, true); mark.x = P.x + 10; mark.z = P.z; };   // 10 m east: the player starts aiming east
   put(); mark.hp = 60; P.aim = 0; pad.shoot = true; run(sim, 1, put); pad.shoot = false;
   check('aimed 90 deg off: rounds fly, nobody is hit', sim.stats.shots >= 2 && mark.hp === 60, `${sim.stats.shots} rounds, hp ${mark.hp}`);
@@ -183,7 +183,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   }
 }
 { // people: head count, roles, talking pairs, shoppers, reactions
-  const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving'), role = r => sim.peds.filter(p => p.role === r);
+  const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving' && p.state !== 'ride'), role = r => sim.peds.filter(p => p.role === r);
   check('30 people on foot, in every role', foot().length === 30 && role('talker').length === 6 && role('shopper').length > 0 && role('late').length > 0 && role('sitter').length > 0 && role('diner').length > 0 && role('route').length > 0, ['talker', 'shopper', 'late', 'sitter', 'diner', 'route'].map(r => r + ' ' + role(r).length).join(', '));
   const pair = role('talker').slice(0, 2), at = pair.map(p => [p.x, p.z]);
   const shoppers = role('shopper'), stops = new Set(), resumed = new Set();

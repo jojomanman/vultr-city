@@ -136,7 +136,7 @@ function lane(a, b) {
 }
 
 export async function createSim(R, { seed = 7, solo = true } = {}) {
-  const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
+  const rnd = mulberry(seed * 977 + 1), mainRnd = rnd, map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], players: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, mode: 'ai', feed: [],
@@ -380,7 +380,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
 
   // ---- people -------------------------------------------------------------------------------------------
   const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]].map(L => L.map(([x, z]) => sq(x, z)));
-  function makePed(x, z, isPlayer, id = 'you') {
+  function makePed(x, z, isPlayer, id = 'you', rnd = mainRnd) {   // specials.js passes its own stream
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, groundH(x, z) + 0.02, z).lockRotations().setCanSleep(false));
     world.createCollider(R.ColliderDesc.capsule(0.55, 0.28).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
     const p = { id: isPlayer ? id : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,

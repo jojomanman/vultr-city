@@ -24,7 +24,7 @@ export function createSpecials(sim, k) {
   sim.bikes = []; sim.dogs = [];
   for (let i = 0; i < BIKES; i++) {
     const e = EDGES[(i * 3 + 1) % EDGES.length], l = i % 2 ? lineOf(e[1], e[0]) : lineOf(e[0], e[1]), f = 0.2 + rnd() * 0.6;
-    const x = l.s.x + (l.e.x - l.s.x) * f, z = l.s.z + (l.e.z - l.s.z) * f, p = makePed(x, z, false);
+    const x = l.s.x + (l.e.x - l.s.x) * f, z = l.s.z + (l.e.z - l.s.z) * f, p = makePed(x, z, false, undefined, rnd);
     Object.assign(p, { state: 'ride', role: 'cyclist', heavy: false, h: Math.atan2(l.dx, l.dz), wallet: 20 + 15 * i });
     const b = { id: 'bike' + (i + 1), rider: p, x, z, h: p.h, v: 0, lean: 0, line: l, cruise: 5 + rnd() * 1.6, down: false, side: 1, left: 0, bell: -99, scared: 0, off: 0, dodge: 0, dodgeT: 0 };
     p.bike = b; sim.peds.push(p); sim.bikes.push(b);
