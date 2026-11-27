@@ -15,6 +15,8 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
 - `server/world.mjs`: the one shared city: the same `sim.js` in node with every visitor as a player
   (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`); app.py runs it as a child and serves `/ws`.
 
+World 2 (round 6, 27 Nov): the city is compact: the layout is authored on the round-4 grid and `sq()` in sim.js squeezes it onto roads 124 x 76 m apart (was 168 x 96); anything within a sidewalk of a road keeps its distance to it, so put new hand-placed spots through `sq`/`sqx`/`sqz` too. `static/sound.js` = positional Web Audio from sim events (shot, boom, impact, honk, bail, siren) plus footsteps, engine and tyre squeal; volume slider + mute button, M key. Traffic honks when blocked, steers round people, and every 30-50 s a driver near a player looks away for 3 s and rear-ends. The ambulance (white SUV by the hotel, `c.medic`) answers anyone knocked out cold, siren + roof lights on the way (`siren` event), treats them 5 s, drives back. Stills: `test/scenes/compact.js`, `react.js`.
+
 Multiplayer (round 6, 27 Nov): opening the page is joining the one shared city, no login. `?solo=1` (or no socket
 within 5 s) gives the old private city stepped in the browser, where the model plays by default.
 - Server: app.py keeps `server/world.mjs` alive (restarted when it dies, players rejoined) and serves `/ws`. First
