@@ -132,7 +132,8 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
   (the env file's own port wins over `-E`). Two-tab ragdoll scene: `test/scenes/mp7.js`.
 - Round 8 (27 Nov 20:00-20:50): merged p-world2 (compact city, sound, traffic, ambulance), p-world3 (cyclists, dogs,
-  heavy build; wire 9) and r7-ai3 (obstacle-aware AI routes); live = 216a013. On the VM: sim.test 86 ok, step 3.26 ms. Everything placed by hand stays authored on the round-4 grid: toys.js keeps its ramps, pads and
+  heavy build; wire 9), r7-ai3 (obstacle-aware AI routes) and p-gpu (Jev GPU on demand, inert while the account key gets
+  401 from the game VM); live = c4a5c9c. On the VM: sim.test 86 ok, step 3.26 ms; gpu_test and app_test all passed. Everything placed by hand stays authored on the round-4 grid: toys.js keeps its ramps, pads and
   stands private and `createToys` squeezes them with `sq()` into `sim.ramps`, `sim.pads`, `sim.stands` (toys.js cannot
   import `sq`: sim.js imports toys.js). Parked cars stay more than 9 m from the chop shop's door (a car stolen inside
   that radius sells itself). Cyclists ride round ramps and launch pads at speed and creep round a parked car or a wreck
