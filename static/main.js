@@ -1,8 +1,9 @@
 /* The page: the socket to the shared city, game loop, human input, HUD, and the loops that let the model play.
-   One gamepad (sim.pad) is the only way to play. A human writes it from the keyboard. For the AI the only writer is a
+   One gamepad (sim.pad) is the only way to play. A human writes it from the keyboard. For the AI the writer is a
    controller model's raw inputs (api/control: move stick in camera space, aim yaw, buttons, or throttle, brake, steer),
    which go onto the pad through the same mapping as the keys; the browser holds them until the next answer and lets
-   go of tapped buttons after 0.15 s, like a finger. Above it, three levels of plan (api/plan: L1 goal + L2 steps,
+   go of tapped buttons after 0.15 s, like a finger. While the model plays, whatever the player presses wins on those controls
+   for a second (`share`). Above it, three levels of plan (api/plan: L1 goal + L2 steps,
    api/decide: L3 intent + a verdict on the active step) say in words what to get done, never how to move. Nothing
    in this file computes a stick value from a bearing: a wrong answer walks into a wall. */
 import RAPIER from './vendor/rapier.es.js';
@@ -76,7 +77,7 @@ const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 /* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, stepAt: 0, done: 0, lost: 0, decides: 0, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
-  ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
+  pad: idle(), ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
 window.CITY = { sim, gfx, AI, net, ego };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the heading-up ego map (ego.js), and on every CAM_EVERY-th call the chase camera under it ----
@@ -151,7 +152,7 @@ function press({ bars: [a, b, t, hb, power], use }, driving) {
     p.shoot = use === 'fire' && power > 0;
     for (const n of ['punch', 'kick', 'jump', 'enter', 'throw', 'swap']) p[n] = use === n;
   }
-  Object.assign(sim.pad, p);
+  Object.assign(AI.pad, p);
 }
 /* The controller, pipelined: up to `lanes` calls in flight, one sent every 1/CTL_HZ s with the newest state line (no image),
    so answers arrive about CTL_HZ a second, each ~0.6 s old; an answer older than the one on the pad is dropped. */
@@ -165,7 +166,7 @@ async function control(now) {
     if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
     press(j.inputs, driving); c.applied = n;
     ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
-    setTimeout(() => { if (c.applied === n) for (const b of TAPS) sim.pad[b] = false; }, TAP_MS);
+    setTimeout(() => { if (c.applied === n) for (const b of TAPS) AI.pad[b] = false; }, TAP_MS);
     const at = performance.now();
     c.by = j.by; c.inputs = j.inputs; c.err = ''; c.lat.push(Math.round(at - now)); if (c.lat.length > 60) c.lat.shift();
     c.stamps.push(at); while (at - c.stamps[0] > 10000) c.stamps.shift();
@@ -240,7 +241,7 @@ function touchOn() {   // a coarse pointer at load, else the first real touch: s
 }
 addEventListener('touchstart', touchOn, { once: true, passive: true });
 for (const t of ['contextmenu', 'gesturestart']) addEventListener(t, e => { if (document.body.classList.contains('touch')) e.preventDefault(); });
-function input() {
+function input(pad = sim.pad) {
   const k = c => keys.has(c) ? 1 : 0, b = (c, n) => !!k(c) || touch.held.has(n), clamp = v => Math.max(-1, Math.min(1, v)), h = gfx.heading;
   const fw = clamp(k('KeyW') - k('KeyS') + touch.fw), rt = clamp(k('KeyD') - k('KeyA') + touch.rt);
   pad.mx = Math.sin(h) * fw - Math.cos(h) * rt; pad.mz = Math.cos(h) * fw + Math.sin(h) * rt;   // camera-relative; screen right is -x at heading 0
@@ -248,9 +249,24 @@ function input() {
   pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = b('Space', 'jump');   // Space: handbrake in a car, jump on foot
   pad.enter = b('KeyF', 'enter'); pad.punch = b('KeyJ', 'punch'); pad.kick = b('KeyK', 'kick'); pad.shoot = b('KeyL', 'shoot'); pad.swap = b('KeyQ', 'swap'); pad.throw = b('KeyG', 'throw');
   pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * (net.sim ? 2 : 6)));   // the gun follows the camera you drag; softer in the shared city, where the aim it reads is 0.1 s old
+  return pad;
+}
+/* Two pairs of hands on one pad while the model plays: what the player presses wins on those controls, and stays theirs for
+   HOLD_MS after the last press (a tap is not undone by the model's next answer); everything else stays the model's. Moving
+   and driving are one control: the model's stick must not leak into a direction the player holds. */
+const MOVE = ['mx', 'mz', 'run', 'steer', 'throttle', 'brake'], HOLD_MS = 1000, own = {};
+const hands = now => Object.values(own).some(t => now - t < HOLD_MS);
+function share(now) {
+  const mine = input(idle());
+  if (MOVE.some(k => mine[k])) for (const k of MOVE) own[k] = now;
+  for (const k in mine) if (k !== 'look') {
+    if (mine[k]) own[k] = now;
+    pad[k] = now - own[k] < HOLD_MS ? mine[k] : AI.pad[k];
+  }
+  pad.look = AI.pad.look;
 }
 $('mode').onclick = () => {
-  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = IDLE_INTENT; Object.assign(pad, idle());
+  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = IDLE_INTENT; Object.assign(pad, idle()); AI.pad = idle();
   $('mode').textContent = sim.mode === 'ai' ? 'Play yourself' : 'Let the model play';
   $('keys').style.display = sim.mode === 'human' ? 'block' : 'none'; $('ai').style.opacity = sim.mode === 'human' ? 0.45 : 1;
 };
@@ -308,7 +324,7 @@ function hud() {
   const bots = sim.players.filter(q => q.ai).length, people = sim.players.length - bots;
   $('online').innerHTML = net.sim ? `<b>${people}</b> ${people === 1 ? 'player' : 'players'} online · <b>${bots}</b> AI` : '';
   $('tally').innerHTML = net.sim ? `<b>${P.grenades}</b> grenades` : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
-  $('who').textContent = AI.scripted ? 'A script' : c.by || 'The controller';
+  $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
   ego.draw(mini, 0, 0, 180, 180, 1.6, false);
@@ -330,7 +346,7 @@ $('load').remove();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000), events = []; last = now;
-  if (sim.mode === 'human') input();
+  if (sim.mode === 'human') input(); else share(now);
   if (net.sim) {
     tell(now); events.push(...net.events.splice(0));
     sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - net.t1) / (net.t1 - net.t0))) : 1, dt);

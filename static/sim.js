@@ -424,6 +424,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     while (sim.downed.length && sim.downed[0].until < sim.time) sim.downed.shift();
   }
   // ---- things that blow up: grenades, fuel barrels, burning cars ----------------------------------------------
+  const POUCH = 6, REFILL_S = 5;   // a player's grenades come back one every 5 s up to the six they start with (a crate can still add up to 9)
   const BLAST = { grenade: 7, barrel: 8, car: 9 };   // radius, m
   /* One explosion: people inside the radius are thrown as ragdolls, cars are shoved and damaged, and barrels
      inside it go off a moment later. A car damaged to a wreck burns and then explodes itself: that is the chain. */
@@ -712,7 +713,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
           unrag(P); P.state = 'getup'; P.t = 0;
           if (P.hp <= 0) {   // knocked out: wake up outside the hotel, lighter in the pocket
             const fine = Math.min(P.cash, 150), h = PLACES[2];
-            P.cash -= fine; sim.stats.knocked++; P.hp = 100; P.grenades = 6; say(`you were knocked out and lost $${fine}`);
+            P.cash -= fine; sim.stats.knocked++; P.hp = 100; P.grenades = POUCH; say(`you were knocked out and lost $${fine}`);
             P.body.setTranslation({ x: h.x + 1, y: groundH(h.x, h.z) + 0.05, z: h.z }, true); sim.events.push({ type: 'respawn' });
             for (const p of sim.peds) if (p.state === 'fight') { p.state = 'walk'; p.mood = null; p.wp = nearestWp(p); }
           }
@@ -731,7 +732,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const old = sim.players.find(q => q.id === id), k = sim.players.length, a = slot * 2.4, r = 6 + slot % 8;   // the shared city drops you in a ring round the plaza fountain, where everyone else lands too
     if (old) return old;
     const q = solo ? makePed(-88 + (k % 6) * 1.6, 30 - Math.floor(k / 6 % 8) * 1.6, true, id) : makePed(map.fountain.x + Math.sin(a) * r, map.fountain.z + Math.cos(a) * r, true, id);
-    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: 6 });
+    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0 });
     sim.players.push(q);
     return q;
   };
@@ -898,7 +899,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     sim.time += DT; sim.events.length = 0;
     brawl();
     for (const p of sim.peds) if (p.state !== 'driving') pedBrain(p);
-    for (const P of sim.players) playerStep(P);
+    for (const P of sim.players) { playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
