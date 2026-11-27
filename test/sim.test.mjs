@@ -117,4 +117,61 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('3 min soak: finite, on the map', bad.length === 0 && sim.peds.every(p => isFinite(p.x) && Math.abs(p.x) < 100), `${ms.toFixed(2)} ms/step, wrecks ${wrecks}, max damage ${Math.max(...sim.cars.map(c => c.damage)).toFixed(2)}`);
   check('step cost leaves room for 60 fps', ms < 4, `${ms.toFixed(2)} ms`);
 }
+{ // r4-map: breakable props. Each kind: its break condition and its effect
+  const fresh = async () => { const sim = await createSim(RAPIER); sim.mode = 'human'; for (const c of sim.cars) { c.body.setEnabled(false); c.body.setTranslation({ x: 0, y: -50, z: 0 }, true); } return sim; };
+  const kind = (sim, k) => sim.props.filter(p => p.kind === k && !p.gone);
+  const shootAt = (sim, p, away) => {   // stand `away` m from p along the line to the map centre, aim at it
+    const P = sim.player, d = Math.hypot(p.x, p.z) || 1, a = Math.atan2(-p.x / d, -p.z / d);
+    P.body.setTranslation({ x: p.x + Math.sin(a) * away, y: 0.2, z: p.z + Math.cos(a) * away }, true); sim.step();
+    P.aim = P.h = Math.atan2(p.x - P.x, p.z - P.z); sim.pad.shoot = true; sim.step(); sim.pad.shoot = false;
+  };
+  const drive = (sim, c, x, z, h, kmh) => {   // a seated car: a parked one is held by its handbrake, a launched one would stop dead
+    const P = sim.player, sh = Math.sin(h), ch = Math.cos(h), o = c.T.hx + 0.65;
+    c.body.setEnabled(true); c.body.wakeUp(); c.body.setTranslation({ x, y: c.y, z }, true); c.body.setRotation({ x: 0, y: Math.sin(h / 2), z: 0, w: Math.cos(h / 2) }, true); c.body.setLinvel({ x: 0, y: 0, z: 0 }, true); c.fresh = true; sim.step();
+    if (P.car !== c) { P.body.setTranslation({ x: x + o * ch + 0.2 * sh, y: 0.2, z: z - o * sh + 0.2 * ch }, true); sim.step(); sim.pad.enter = true; sim.step(); sim.pad.enter = false; run(sim, 1.5); }
+    c.body.setTranslation({ x, y: c.y, z }, true); c.body.setRotation({ x: 0, y: Math.sin(h / 2), z: 0, w: Math.cos(h / 2) }, true); c.body.setLinvel({ x: sh * kmh / 3.6, y: 0, z: ch * kmh / 3.6 }, true); sim.pad.throttle = 1; c.dents = []; c.damage = 0; c.fresh = true;
+  };
+  {
+    const sim = await fresh(), g = kind(sim, 'glass')[0]; sim.pad.shoot = false;
+    shootAt(sim, g, 6); run(sim, 0.3);
+    check('glass: a bullet shatters the pane into shards', g.gone && sim.stats.broken === 1 && sim.debris.filter(d => d.kind === 'shard').length >= 10, `${sim.debris.length} pieces`);
+  }
+  {
+    const sim = await fresh(), c = sim.cars[0], cr = kind(sim, 'crate').find(p => p.x === -20 && p.z === 58.5), n = sim.props.filter(p => p.kind === 'crate').length;
+    drive(sim, c, cr.x, cr.z - 9, 0, 40); run(sim, 1.2, () => !cr.gone);
+    const loot = sim.pickups[0];
+    check('crate: a car breaks it into planks, drops loot, dents the car', cr.gone && sim.debris.filter(d => d.kind === 'plank').length === 4 && loot && c.damage > 0 && c.dents.length > 0 && n > 10, `loot ${loot?.kind}, damage ${c.damage.toFixed(2)}`);
+    const P = sim.player, cash = sim.cash, hp = P.hp, gr = P.grenades; P.hp = 50; loot.kind = 'health'; P.body.setTranslation({ x: loot.x, y: 0.2, z: loot.z }, true); run(sim, 0.2);
+    check('crate loot is picked up by walking over it', sim.pickups.length === 0 && P.hp >= 90 && sim.cash === cash && P.grenades === gr, `hp ${P.hp}`);
+  }
+  {
+    const sim = await fresh(), c = sim.cars[0], f = kind(sim, 'fence').find(p => p.z > 0), planks = () => sim.debris.filter(d => d.kind === 'plank').length;
+    check('fence: standing fence is solid until hit', !f.gone && f.col && planks() === 0);
+    drive(sim, c, f.x, f.z - 9, 0, 40); run(sim, 1.2, () => !f.gone); run(sim, 1);
+    check('fence: a car breaks it into planks and the gap is open', f.gone && planks() === 3 && c.z > f.z, `car z ${c.z.toFixed(1)} fence z ${f.z}`);
+  }
+  {
+    const sim = await fresh(), c = sim.cars[0], l = sim.props.find(p => p.kind === 'lamp'), h = l.lamp.h, sp = (a, k) => ({ x: l.x + Math.sin(a) * k, z: l.z + Math.cos(a) * k });
+    drive(sim, c, sp(h, 8).x, sp(h, 8).z, h + Math.PI, 12); run(sim, 0.4); const slow = !l.gone;   // 12 km/h: below the knock-over speed
+    c.body.setLinvel({ x: 0, y: 0, z: 0 }, true); drive(sim, c, sp(h, 8).x, sp(h, 8).z, h + Math.PI, 50); run(sim, 1, () => !l.gone);
+    const pole = sim.debris.find(d => d.kind === 'pole');
+    check('lamp post: a slow car leaves it, a fast one knocks it over (light out, pole body, car dented)', slow && l.gone && l.lamp.dead && pole && c.damage > 0.1, `damage ${c.damage.toFixed(2)}`);
+  }
+  {
+    const sim = await fresh(), hy = kind(sim, 'hydrant')[0], cr = kind(sim, 'crate')[0];
+    shootAt(sim, hy, 6);
+    cr.body.setTranslation({ x: hy.x + 1.5, y: 0.5, z: hy.z }, true); cr.body.setLinvel({ x: 0, y: 0, z: 0 }, true); const d0 = Math.hypot(cr.body.translation().x - hy.x, cr.body.translation().z - hy.z);
+    run(sim, 1);
+    const t = cr.body.translation(), jetting = hy.jet > 4, moved = Math.hypot(t.x - hy.x, t.z - hy.z) - d0;
+    run(sim, 6);
+    check('hydrant: a shot starts a jet that pushes light things, then it runs dry', jetting && moved > 1 && hy.jet <= 0 && !hy.gone, `crate pushed ${moved.toFixed(1)} m`);
+  }
+  {
+    const sim = await createSim(RAPIER); run(sim, 40);
+    check('debris stays capped and expires', sim.debris.length === 0 && sim.props.length > 60, `${sim.props.length} props`);
+    const fenceCount = sim.props.filter(p => p.kind === 'fence').length;
+    check('no prop starts inside a building', sim.props.every(p => p.kind === 'glass' || !sim.map.buildings.some(b => Math.abs(p.x - b.x) < b.w / 2 + 0.5 && Math.abs(p.z - b.z) < b.d / 2 + 0.5)));
+    check('map is open: park trees, plaza fountain, fewer buildings', sim.map.trees.length > 15 && sim.map.buildings.length < 24 && fenceCount > 20, `${sim.map.buildings.length} buildings`);
+  }
+}
 process.exit(failed ? 1 : 0);

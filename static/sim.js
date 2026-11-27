@@ -87,7 +87,18 @@ export function buildMap(seed = 7) {
     }
   }
   for (let x = -88; x <= 88; x += 16) palms.push({ x: x + (rnd() - 0.5) * 3, z: 60.4, h: rnd() * 6.28 });
-  return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x + 42) > 3 || Math.abs(t.z) > 3), park, plaza, fountain: { x: 42, z: 0, r: 3 } };
+  const props = [];   // breakables: glass panes (tx, tz = along the pane), crates, fence segments, hydrants; lamps are map.lamps
+  let nPane = 0;
+  for (const b of buildings) for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const width = nx ? b.d : b.w;
+    if (width < 9 || roadDist(b.x + nx * (b.w / 2 + 5), b.z + nz * (b.d / 2 + 5)) > 1.5 || nPane++ % 2) continue;
+    props.push({ kind: 'glass', x: b.x + nx * (b.w / 2 + 0.12), z: b.z + nz * (b.d / 2 + 0.12), tx: nz, tz: nx, w: 4.4, h: 3 });
+  }
+  for (const [x, z] of [[-30, -38.3], [30, 38.3]]) for (const [dx, dz, tx, tz, w] of [[0, z > 0 ? 1 : -1, 1, 0, 3], [-1.5, 0, 0, 1, 1.6], [1.5, 0, 0, 1, 1.6]]) props.push({ kind: 'glass', x: x + dx, z: z + dz, tx, tz, w, h: 2.3 });
+  for (const [x, z] of [[30, -20], [31, -20.6], [30.5, -20.1], [58, 5], [59, 5.7], [20, 25], [45, -8], [60, -10], [48, -64], [49, -64.7], [57, -62], [58, -62.7], [10, 58], [-50, 58], [70, 58], [71, 58.8], [-20, 58.5]]) props.push({ kind: 'crate', x, z });
+  for (let x = -70; x <= -14; x += 4) if (Math.abs(x + 42) > 4) for (const z of [-35.6, 35.6]) props.push({ kind: 'fence', x: x + 2, z, tx: 1, tz: 0 });
+  lamps.forEach((l, i) => { if (i % 3 === 0 && props.filter(p => p.kind === 'hydrant').length < 8) props.push({ kind: 'hydrant', x: l.x + Math.cos(l.h) * 2.5, z: l.z - Math.sin(l.h) * 2.5 }); });
+  return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x + 42) > 3 || Math.abs(t.z) > 3), park, plaza, props, fountain: { x: 42, z: 0, r: 3 } };
 }
 
 /* Right-hand traffic: the lane from node a to node b runs LANE to the right of the centre line, between the two stop lines. */
@@ -104,7 +115,7 @@ export async function createSim(R, { seed = 7 } = {}) {
   const sim = { map, world, cars: [], peds: [], bombs: [], barrels: [], player: null, events: [], time: 0, cash: 0, mode: 'ai', feed: [],
     // mx/mz = move stick (world axes), look = aim stick, the rest are pedals, wheel and buttons
     pad: { mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false },
-    stats: { kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
+    stats: { broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
 
   // ---- static world -------------------------------------------------------------------------------------
   {
@@ -113,7 +124,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     world.createCollider(R.ColliderDesc.heightfield(nz, nx, hts, { x: X1 - X0, y: 1, z: Z1 - Z0 }).setFriction(1).setCollisionGroups(grp(G_WORLD, 0xffff)));
     const box = (x, y, z, hx, hy, hz) => world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(0.3).setCollisionGroups(grp(G_WORLD, 0xffff)));
     for (const b of map.buildings) box(b.x, b.h / 2, b.z, b.w / 2, b.h / 2, b.d / 2);
-    for (const l of map.lamps) box(l.x, 2.5, l.z, 0.11, 2.5, 0.11);
+    for (const l of map.lamps) l.col = box(l.x, 2.5, l.z, 0.11, 2.5, 0.11);
     for (const p of map.palms) box(p.x, 3, p.z, 0.2, 3, 0.2);
     for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
     box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
@@ -348,6 +359,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       if (b.gone || along < 0.3 || along > reach || Math.abs(dx * ch - dz * sh) > 0.4) continue;
       reach = along; hit = null; b.fuse = 0;
     }
+    reach = shootProps(P, sh, ch, reach);
     sim.stats.shots++; P.gunCd = G.every; P.aim += (rnd() - 0.5) * 2 * G.recoil;
     sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach });
     if (!hit) return;
@@ -386,6 +398,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       c.body.applyTorqueImpulse({ x: (rnd() - 0.5) * 4 * k * m, y: (rnd() - 0.5) * 2 * k * m, z: (rnd() - 0.5) * 4 * k * m }, true);
       c.damage = Math.min(1, c.damage + 1.1 * k);
     }
+    for (const p of sim.props) if (!p.gone && hyp(p.x - x, p.z - z) < R0 * (p.kind === 'lamp' ? 0.6 : 1)) smash(p, p.x - x, p.z - z);
     for (const b of sim.barrels) if (!b.gone && b.fuse === null && hyp(b.x - x, b.z - z) < R0) b.fuse = 0.15 + rnd() * 0.4;
     if (hyp(sim.player.x - x, sim.player.z - z) < 40) provoke(sim.player);   // everyone near runs or comes for you
   }
@@ -583,6 +596,112 @@ export async function createSim(R, { seed = 7 } = {}) {
       sim.barrels.push({ id: 'barrel' + (sim.barrels.length + 1), body, fuse: null, gone: false, x: x + ox, y: 0.5, z: z + oz });
     }
 
+  // ---- breakables: glass, crates, fences, lamp posts, hydrants -----------------------------------------------
+  /* Props are real bodies where they must be (crates, poles, planks, shards), static colliders where they only
+     stand (fence, hydrant, lamp), and plain proximity tests where they cannot block anything (glass). Debris is
+     capped and expires, so a street of wreckage stays cheap; sleeping bodies cost nothing. */
+  const MAX_DEBRIS = 60, REACH = { glass: 0.8, crate: 0.6, fence: 1.6, lamp: 0.5, hydrant: 0.5 };
+  const MIN_KMH = { glass: 3, crate: 5, fence: 5, lamp: 9, hydrant: 5 };   // m/s a car needs to break it
+  const DENT = { glass: 0.01, crate: 0.03, fence: 0.04, lamp: 0.12, hydrant: 0.06 };
+  sim.debris = []; sim.pickups = [];
+  sim.props = [...map.props, ...map.lamps.map(l => ({ kind: 'lamp', x: l.x, z: l.z, lamp: l }))].map((p, i) => ({ ...p, id: p.kind + i, gone: false, jet: 0 }));
+  const solid = (p, desc) => { p.col = world.createCollider(desc.setFriction(0.5).setCollisionGroups(grp(G_WORLD, 0xffff))); };
+  for (const p of sim.props) {
+    if (p.kind === 'fence') solid(p, R.ColliderDesc.cuboid(2, 0.55, 0.06).setTranslation(p.x, CURB + 0.55, p.z));
+    else if (p.kind === 'hydrant') solid(p, R.ColliderDesc.cylinder(0.4, 0.2).setTranslation(p.x, CURB + 0.4, p.z));
+    else if (p.kind === 'crate') {
+      p.body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, groundH(p.x, p.z) + 0.46, p.z).setAngularDamping(1.5));
+      world.createCollider(R.ColliderDesc.cuboid(0.45, 0.45, 0.45).setMass(15).setFriction(0.7).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), p.body);
+    }
+  }
+  function debris(kind, x, y, z, hx, hy, hz, v, ttl) {
+    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setLinvel(v.x, v.y, v.z).setAngvel({ x: rnd() * 8 - 4, y: rnd() * 8 - 4, z: rnd() * 8 - 4 }).setLinearDamping(0.2).setAngularDamping(0.8));
+    world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setMass(kind === 'pole' ? 40 : 1).setFriction(0.6).setRestitution(0.2).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), body);
+    sim.debris.push({ kind, body, ttl, hx, hy, hz });
+    if (sim.debris.length > MAX_DEBRIS) world.removeRigidBody(sim.debris.shift().body);
+  }
+  const burst = (kind, x, y, z, n, size, ix, iz, ttl) => { for (let i = 0; i < n; i++) debris(kind, x + (rnd() - 0.5) * size, y + rnd() * size * 0.6, z + (rnd() - 0.5) * size, kind === 'shard' ? 0.1 + rnd() * 0.12 : 0.5, kind === 'shard' ? 0.02 : 0.05, kind === 'shard' ? 0.1 + rnd() * 0.1 : 0.05, { x: ix * 0.3 + (rnd() - 0.5) * 4, y: 1 + rnd() * 3, z: iz * 0.3 + (rnd() - 0.5) * 4 }, ttl); };
+  const LOOT = ['cash', 'grenade', 'health'];
+  /* (ix, iz) is the push that broke it, so the pieces fly the way the car or the bullet was going. */
+  function smash(p, ix, iz) {
+    if (p.gone || (p.kind === 'hydrant' && p.jet > 0)) return;
+    const y = p.kind === 'glass' ? 1.6 : 0.6;
+    sim.stats.broken++; sim.events.push({ type: 'smash', kind: p.kind, x: p.x, y, z: p.z });
+    if (p.kind === 'hydrant') { p.jet = 6; return; }
+    p.gone = true;
+    if (p.kind === 'glass') burst('shard', p.x, 1.2, p.z, 14, p.w * 0.6, ix, iz, 4);
+    else if (p.kind === 'crate') {
+      const t = p.body.translation(); world.removeRigidBody(p.body);
+      burst('plank', t.x, t.y, t.z, 4, 0.8, ix, iz, 20);
+      const kind = LOOT[Math.floor(rnd() * LOOT.length)]; sim.pickups.push({ id: p.id, kind, x: t.x, z: t.z, ttl: 60 });
+    } else if (p.kind === 'fence') { world.removeCollider(p.col, true); burst('plank', p.x, 0.7, p.z, 3, 3, ix, iz, 20); }
+    else if (p.kind === 'lamp') {
+      world.removeCollider(p.lamp.col, true); p.lamp.dead = true;
+      const d = hyp(ix, iz) || 1; debris('pole', p.x, CURB + 2.6, p.z, 0.08, 2.6, 0.08, { x: ix / d * 2, y: 1, z: iz / d * 2 }, 40);
+      const body = sim.debris[sim.debris.length - 1].body; body.applyTorqueImpulse({ x: iz / d * 60, y: 0, z: -ix / d * 60 }, true);
+    }
+  }
+  function ram(c, p) {
+    const sp = Math.sign(c.speed || 1), v = { x: c.vx, z: c.vz };
+    c.damage = Math.min(1, c.damage + DENT[p.kind]); if (c.dents.length < 12) c.dents.push({ x: 0, z: sp * c.T.hz, depth: 0.1 });
+    if (p.kind === 'lamp') c.body.applyImpulse({ x: -v.x * c.body.mass() * 0.15, y: 0, z: -v.z * c.body.mass() * 0.15 }, true);
+    smash(p, v.x, v.z);
+  }
+  /* A bullet passes through glass and breaks it; crates and hydrants stop it. Returns how far the bullet got. */
+  function shootProps(P, sh, ch, reach) {
+    for (const p of sim.props) {
+      if (p.gone || !['glass', 'crate', 'hydrant'].includes(p.kind)) continue;
+      const dx = p.x - P.x, dz = p.z - P.z;
+      if (p.kind === 'glass') {
+        const den = sh * -p.tz + ch * p.tx, t = den ? (dx * -p.tz + dz * p.tx) / den : -1;
+        if (t > 0.3 && t < reach && Math.abs((P.x + sh * t - p.x) * p.tx + (P.z + ch * t - p.z) * p.tz) < p.w / 2) smash(p, sh * 6, ch * 6);
+      } else {
+        const along = dx * sh + dz * ch;
+        if (along > 0.3 && along < reach && Math.abs(dx * ch - dz * sh) < 0.5) { reach = along; smash(p, sh * 6, ch * 6); }
+      }
+    }
+    return reach;
+  }
+  function propStep() {
+    for (const p of sim.props) {
+      if (p.gone) continue;
+      for (const c of sim.cars) {
+        if (hyp(c.vx, c.vz) < MIN_KMH[p.kind] || c.body.isSleeping()) continue;
+        const [lx, lz] = local(c, p.x, p.z), r = REACH[p.kind];
+        if (Math.abs(lx) < c.T.hx + r && Math.abs(lz) < c.T.hz + r) { ram(c, p); break; }
+      }
+      if (p.kind === 'glass' && !p.gone) for (const o of [...sim.peds, sim.player]) {
+        if (!o.rag || hyp(o.x - p.x, o.z - p.z) > 1.3) continue;
+        const v = o.rag[0].linvel(); if (hyp(v.x, v.z) > 5) smash(p, v.x, v.z);
+      }
+      if (p.jet > 0) jet(p);
+    }
+    for (const k of sim.pickups) {
+      k.ttl -= DT;
+      const P = sim.player;
+      if (hyp(P.x - k.x, P.z - k.z) < 1.4 && P.hp > 0) {
+        k.ttl = 0; sim.events.push({ type: 'pickup', kind: k.kind, x: k.x, z: k.z });
+        if (k.kind === 'cash') { sim.cash += 120; say('found $120 in a crate'); } else if (k.kind === 'grenade') { P.grenades = Math.min(9, P.grenades + 1); say('found a grenade in a crate'); } else { P.hp = Math.min(100, P.hp + 40); say('found a medkit in a crate'); }
+      }
+    }
+    sim.pickups = sim.pickups.filter(k => k.ttl > 0);
+    for (const d of sim.debris) d.ttl -= DT;
+    for (const d of sim.debris) if (d.ttl <= 0) world.removeRigidBody(d.body);
+    sim.debris = sim.debris.filter(d => d.ttl > 0);
+  }
+  /* Water jet: pushes people off their feet and lifts anything light that is close. */
+  function jet(p) {
+    p.jet -= DT;
+    const near = (x, z) => hyp(x - p.x, z - p.z) < 3.2, lift = (b, k) => { const m = b.mass(), dx = b.translation().x - p.x, dz = b.translation().z - p.z, d = hyp(dx, dz) || 1; b.applyImpulse({ x: dx / d * m * 0.3 * k, y: m * 0.2 * k, z: dz / d * m * 0.3 * k }, true); };
+    for (const o of [...sim.peds, sim.player]) {
+      if (o.state === 'driving' || !near(o.x, o.z)) continue;
+      if (o.rag) o.rag.forEach(b => lift(b, 0.6));
+      else if (Math.floor(sim.time * 60) % 30 === 0 && !o.isPlayer) { const d = hyp(o.x - p.x, o.z - p.z) || 1; Object.assign(o, { state: 'stagger', t: 0, strike: null, push: { x: (o.x - p.x) / d * 3, z: (o.z - p.z) / d * 3 } }); }
+    }
+    for (const d of sim.debris) if (near(d.body.translation().x, d.body.translation().z) && d.kind !== 'pole') lift(d.body, 1);
+    for (const q of sim.props) if (q.kind === 'crate' && !q.gone && near(q.body.translation().x, q.body.translation().z)) lift(q.body, 1);
+  }
+
   // ---- one 60 Hz tick ---------------------------------------------------------------------------------------
   sim.step = () => {
     sim.time += DT; sim.events.length = 0;
@@ -597,6 +716,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
     }
     blastStep();
+    propStep();
     world.step();
     for (const c of sim.cars) readCar(c);
     if (P.car && P.state === 'driving') sim.stats.distance += Math.abs(P.car.speed) * DT;
@@ -633,6 +753,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), clear: clearLine(P.x, P.z, p.x, p.z), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
       places: PLACES.map(p => ({ name: p.name, ...rel(p) })),
       barrels: by(sim.barrels.filter(b => !b.gone), 3).map(b => ({ id: b.id, ...rel(b) })),
+      props: by(sim.props.filter(p => !p.gone && p.kind !== 'glass' && p.kind !== 'fence'), 4).map(p => ({ id: p.id, kind: p.kind, ...rel(p) })),
       events: sim.feed.slice(-4).map(f => f.text),
     };
   };
