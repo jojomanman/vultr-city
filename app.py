@@ -23,6 +23,7 @@ import os
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -40,7 +41,9 @@ DEFAULT = FLASH = next(iter(MODELS))
 PER_SESSION_HZ, PER_IP_HZ, CONTROL_HZ = 2, 4, 6
 FLASH_LANES = 4   # 6 calls/s at ~0.6 s each (test/pipeline_bench.py: 8 in flight at 100 ms gave 9/s, no 429)
 MAX_LINE, MAX_EGO = 400, 3000   # the controller's state line, the decider's text table   # the controller's state line
-JEV_LANES = 3   # the test llama-server runs 3 slots (-np 3): three control calls in flight, staggered, triple the input rate
+JEV_LANES, JEV_HZ = 4, 2   # the Jev CPU server (CITY_JEV_URL, llama-server on a Vultr CPU box) runs 4 slots and answers about 2 a second in all
+VULTR_CTL_HZ = 8   # controller calls a second to Vultr Serverless over ALL pages together: the key carries about 10/s and plans and decisions need the rest (George 27 Nov)
+jev = {"ready": False, "busy": 0, "down": 0.0}   # ready: every slot has the rules in its cache; busy: calls in flight; down: no calls before this time
 SESSION_AI_S = 15 * 60
 DAILY_CAP = int(os.environ.get("CITY_DAILY_CAP", "8000"))
 MAX_FRAME_B64, MAX_STATE = 200_000, 6000
@@ -187,8 +190,10 @@ async def decide(request: Request):
 @app.post("/api/control")
 async def control(request: Request):
     """The five bars and the action for the next moment, from one state line (no image: six tokens out, ~0.6 s on flash).
-    Jev when CITY_JEV_URL answers, else the flash model; `by` is the HUD label, `lanes` how many of these calls the browser
-    keeps in flight (Jev's llama-server slots; for flash enough to fill the 6/s budget at its latency, test/pipeline_bench.py)."""
+    Rationed: the pages whose model is playing (a control call in the last 3 s) share VULTR_CTL_HZ flash calls a second
+    evenly, never less than 1/s each; a call beyond the page's share goes to the Jev CPU server while it has a free slot,
+    and beyond that gets no inputs (the page keeps the pad as it is and waits). `by` is the HUD label ('' = no inputs),
+    `rate` the calls a second this page may send now, `lanes` how many of them the browser keeps in flight."""
     body = await _json(request)
     try:
         sid, line, driving, n = str(body["session"])[:40], body["line"], body["driving"], int(body["frame_no"])
@@ -196,18 +201,32 @@ async def control(request: Request):
             raise ValueError
     except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "bad request")
-    await _admit(request, sid, "control", CONTROL_HZ, per_ip=False)
-    t0, by = time.monotonic(), None
-    if driver.JEV_URL:
+    s = await _admit(request, sid, "control", CONTROL_HZ, per_ip=False)
+    now, t0, by, inputs = time.time(), time.monotonic(), "", None
+    s["played"] = now
+    pages = sum(1 for v in sessions.values() if now - v.get("played", 0) < 3)
+    share = max(1.0, VULTR_CTL_HZ / pages)
+    jev_up = bool(driver.JEV_URL) and jev["ready"] and now >= jev["down"]
+    s["tokens"] = min(max(1.0, share), s.get("tokens", 1.0) + (now - s.get("filled", now)) * share)
+    s["filled"] = now
+    if s["tokens"] >= 1:
+        s["tokens"] -= 1
         try:
-            inputs = await asyncio.to_thread(driver.jev, line, driving)
-            by = "Jev"
+            inputs, _, _, by = await _vultr(FLASH, driver.flash, line, driving)
+        except HTTPException:   # the daily cap or Vultr itself: Jev if it is there
+            if not jev_up:
+                raise
+    if inputs is None and jev_up and jev["busy"] < JEV_LANES:
+        jev["busy"] += 1
+        try:
+            inputs, by = await asyncio.to_thread(driver.jev, line, driving), "Jev"
         except Exception as e:
-            print(f"control: jev failed: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
-    if by is None:
-        inputs, _, _, m = await _vultr(FLASH, driver.flash, line, driving)
-        by = m
-    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by == "Jev" else FLASH_LANES, "ms": round((time.monotonic() - t0) * 1000), "frame": n}
+            jev["down"] = now + 30
+            print(f"control: jev failed, off for 30 s: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+        finally:
+            jev["busy"] -= 1
+    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by == "Jev" else FLASH_LANES, "ms": round((time.monotonic() - t0) * 1000), "frame": n,
+            "rate": round(share + (JEV_HZ / pages if jev_up else 0), 1), "pages": pages}
 
 
 def _tell(msg):
@@ -242,9 +261,25 @@ async def _world():
         await asyncio.sleep(2)
 
 
+def _warm_jev():
+    """Every llama-server slot reads the rules and examples once (about 110 s each on that CPU, cold, half on foot and half
+    driving); only then are pages sent there. Own threads: the long timeout must not stay on a pooled connection."""
+    def one(driving):
+        try:
+            driver.jev("warm up", driving, timeout=240)
+            jev["ready"] = True
+        except Exception as e:
+            print(f"jev warm-up failed: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+    slots = [threading.Thread(target=one, args=(i % 2 == 0,), daemon=True) for i in range(JEV_LANES)]
+    for t in slots:
+        t.start()
+
+
 @app.on_event("startup")
 async def _start_world():
     world["task"] = asyncio.create_task(_world())
+    if driver.JEV_URL:
+        _warm_jev()
 
 
 @app.websocket("/ws")

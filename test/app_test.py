@@ -91,18 +91,27 @@ ok("plan and decide logged with their level", sorted(x[0] for x in A.db.execute(
 foot = {"bars": [1.0, 0.0, 0.25, 0.0, 0.0], "use": "none", "raw": "95650n"}
 driver.JEV_URL, real_jev = "http://jev", driver.jev
 driver.jev = lambda l, d: foot
-cb = lambda sid, n, d=False: {"session": sid, "line": line, "driving": d, "frame_no": n}
-r = req("/api/control", cb("c1", 7))
-c = json.loads(r[1])
-ok("control via Jev: its inputs untouched, label, lanes, no Vultr spend", r[0] == 200 and c["by"] == "Jev" and c["inputs"] == foot and c["lanes"] == 3 and c["frame"] == 7 and A.daily["calls"] == 2, r)
-driver.jev = lambda l, d: (_ for _ in ()).throw(OSError("tunnel down"))
 driver.flash = lambda m, l, d, e: (driver.read_inputs("59500x", d), 3, 5)
-r = req("/api/control", cb("c1", 8, True))
+A.VULTR_CTL_HZ = 1   # one token a second, so calls in the same second are over the share
+cb = lambda sid, n, d=False: {"session": sid, "line": line, "driving": d, "frame_no": n}
+r = req("/api/control", cb("c1", 7, True))
 c = json.loads(r[1])
-ok("Jev down -> flash fallback, labelled with the model, pipelined lanes, counted against the cap", r[0] == 200 and c["by"] in A.MODELS and c["inputs"]["use"] == "exit" and c["lanes"] == A.FLASH_LANES and A.daily["calls"] == 3, r)
-driver.jev = lambda l, d: foot
+ok("control: a page's share goes to flash, labelled with the model, pipelined lanes, counted against the cap", r[0] == 200 and c["by"] in A.MODELS and c["inputs"]["use"] == "exit" and c["lanes"] == A.FLASH_LANES and c["frame"] == 7 and A.daily["calls"] == 3 and c["rate"] == 1 and c["pages"] == 1, r)
+r = req("/api/control", cb("c1", 8))
+c = json.loads(r[1])
+ok("over its share before Jev is warm: no inputs, no spend", r[0] == 200 and c["inputs"] is None and c["by"] == "" and A.daily["calls"] == 3, r)
+A.jev["ready"] = True
+r = req("/api/control", cb("c1", 9))
+c = json.loads(r[1])
+ok("over its share with Jev warm: Jev's inputs untouched, label, lanes, no Vultr spend, the rate grows by Jev's", r[0] == 200 and c["by"] == "Jev" and c["inputs"] == foot and c["lanes"] == A.JEV_LANES and A.daily["calls"] == 3 and c["rate"] == 1 + A.JEV_HZ, r)
 r = req("/api/control", cb("c2", 1))
-ok("daily cap stops the fallback, not Jev", r[0] == 200 and A.daily["calls"] == 3, r)
+c = json.loads(r[1])
+ok("a second page playing: the budget is shared, never under 1/s each; with the daily cap used up its share goes to Jev", r[0] == 200 and c["pages"] == 2 and c["rate"] == 1 + A.JEV_HZ / 2 and c["by"] == "Jev" and A.daily["calls"] == 3, r)
+driver.jev = lambda l, d: (_ for _ in ()).throw(OSError("down"))
+r = req("/api/control", cb("c2", 2))
+c = json.loads(r[1])
+ok("Jev failing: no inputs, and Jev is left alone for 30 s", r[0] == 200 and c["inputs"] is None and A.jev["down"] > time.time() + 20, r)
+driver.jev, A.jev["down"] = (lambda l, d: foot), 0
 time.sleep(1.1)
 codes = [req("/api/control", cb("c4", n))[0] for n in range(8)]
 ok("control limited to 6/s per session", codes.count(200) == 6 and codes.count(429) == 2, codes)

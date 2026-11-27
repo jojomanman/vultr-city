@@ -79,7 +79,7 @@ const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 /* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, stepAt: 0, done: 0, lost: 0, decides: 0, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
-  pad: idle(), ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
+  pad: idle(), ctl: { n: 0, applied: 0, flying: 0, lanes: 1, rate: CTL_HZ, pages: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
 window.CITY = { sim, gfx, AI, net, ego };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the heading-up ego map (ego.js), and on every CAM_EVERY-th call the chase camera under it ----
@@ -164,7 +164,8 @@ async function control(now) {
   c.flying++; c.sent = now; c.line = line;
   try {
     const j = await post('api/control', { line, driving, frame_no: n });
-    c.lanes = j.lanes;
+    c.lanes = j.lanes; c.rate = j.rate; c.pages = j.pages;
+    if (!j.inputs) return;   // over this page's share and no free Jev slot: the pad stays as it is
     if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
     press(j.inputs, driving); c.applied = n;
     ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
@@ -183,7 +184,7 @@ function bigEvent() {
 }
 function brain(now) {
   const due = {
-    control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > Math.max(1000 / CTL_HZ, (med(AI.ctl.lat) || 600) / AI.ctl.lanes),
+    control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > Math.max(1000 / Math.min(CTL_HZ, AI.ctl.rate), (med(AI.ctl.lat) || 600) / AI.ctl.lanes),
     decide: !AI.busy.decide && AI.plan && now - AI.lastDecide > DECIDE_EVERY,
     plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || (now - AI.lastPlan > PLAN_EVERY && !ego.closing)),
   };
@@ -375,7 +376,7 @@ function hud() {
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
-  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s` : '';
+  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s from ${c.by === 'Jev' ? 'Jev on a Vultr CPU' : c.by.replace(/-\d{4}$/, '')} · this page's share ${c.rate}/s of ${c.pages} playing` : '';
   const w = P.wanted, stars = w?.stars || 0;
   $('stars').className = w?.seen ? 'seen' : '';
   $('stars').innerHTML = stars ? `<b>${'★'.repeat(stars)}</b>${'★'.repeat(5 - stars)}<small>${w.seen ? 'seen' : `lose them ${Math.ceil(w.cool)} s`}</small>` : '';
