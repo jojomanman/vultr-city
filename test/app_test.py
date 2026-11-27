@@ -168,7 +168,7 @@ got = real_jev(line, False)
 m = _Conn.sent[0]["messages"]
 ok("jev: one six-token grammar call, constant rules and examples first, the state line last",
    got["raw"] == "95750n" and len(_Conn.sent) == 1 and _Conn.sent[0]["grammar"] == driver.GRAMMAR[False] and _Conn.sent[0]["max_tokens"] == 6
-   and m[0]["content"] == driver.CONTROL_SYSTEM[False] and m[-1]["content"] == driver.ask(line, False) and len(m) == 2 + 2 * len(driver.SHOTS[False]), _Conn.sent)
+   and m[0]["content"] == driver.CONTROL_SYSTEM[False] and m[-1]["content"] == line and m[1]["content"] == driver.SHOTS[False][0][0] and len(m) == 2 + 2 * len(driver.SHOTS[False]), _Conn.sent)
 driver.http.client.HTTPConnection = real_conn
 ok("no movement verbs or compass targets in what the planner may return", not any(w in driver.DECIDE_SYSTEM.split("Reply with")[1] for w in ('"NE"', "walk", "drive ", "aim at")))
 
