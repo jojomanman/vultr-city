@@ -187,13 +187,14 @@ g.tick(True)
 now[0] += gpu.BOOT_S + 1
 ok("never healthy in 20 min: destroyed, back off", g.tick(True) == "backoff" and not Api.instances and "not healthy" in log())
 
-g = fresh()
-g.tick(True); boot(g); now[0] += 60; g.tick(True)
-Health.up = False
-now[0] += 60
-ok("server stops answering: game told at once (no URL), instance kept for now", g.tick(True) == "sick" and g.url() is None and Api.instances)
-now[0] += gpu.SICK_S
-ok("down for 5 min: replaced after a back-off", g.tick(True) == "backoff" and not Api.instances and "stopped answering" in log())
+if IP == "127.0.0.1":   # needs a server that can be switched off
+    g = fresh()
+    g.tick(True); boot(g); now[0] += 60; g.tick(True)
+    Health.up = False
+    now[0] += 60
+    ok("server stops answering: game told at once (no URL), instance kept for now", g.tick(True) == "sick" and g.url() is None and Api.instances)
+    now[0] += gpu.SICK_S
+    ok("down for 5 min: replaced after a back-off", g.tick(True) == "backoff" and not Api.instances and "stopped answering" in log())
 
 g = fresh()
 g.tick(True); boot(g)
