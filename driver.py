@@ -50,7 +50,7 @@ The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your t
 THROTTLE 1-9: 5 coast, 9 full, 1 full reverse. BRAKE 0-9. STEER 1-9: 5 straight, above 5 right, about one step per 12 degrees of the route. HANDBRAKE 0-9. POWER 0-9: 9 with an action, else 0. Letters: n none, x get out.
 The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. Last comes what the plan wants and whether it can be done now."""}
 # Worked examples (test/jev_bench.py shots), sent as earlier turns of the chat: a 4B decision model copies a pattern far better than it follows prose.
-# The ten on-foot lines with a route behind or hard to a side and no action in reach are picked by hand from the same policy: the random
+# The fourteen on-foot lines with a route behind or hard to a side and no action in reach are picked by hand from the same policy: the random
 # draw had none and flash walked on in circles. Each plan ending has both sides: flash copies the side of the example whose ending matches.
 SHOTS = {False: [x.split(" > ") for x in """foot, pistol in hand | free 5 6 8 | v 0.0 | turning left 30 | ok | route behind left 166 deg, 1 m, not closing | turn_needed_deg -166 | shoot: clear shot, target behind left 166 deg, el -3 > 55140n
 foot, fists in hand | free 21 10 8 | v 0.0 | turning no | ok | route slightly left 3 deg, 1 m, not closing | turn_needed_deg -3 | get in: door in reach > 55559e
@@ -82,6 +82,10 @@ foot, fists in hand | free 22 5 8 | v 5.2 | turning left 30 | ok | route behind 
 foot, rifle in hand | free 9 7 10 | v 2.3 | turning right 30 | ok | route behind right 104 deg, 61 m, not closing | turn_needed_deg 104 | hit: not in reach > 55950n
 foot, pistol in hand | free 13 5 9 | v 2.3 | turning no | ok | route behind left 118 deg, 47 m, not closing | turn_needed_deg -118 | hit: not in reach > 55150n
 foot, fists in hand | free 20 10 6 | v 0.0 | turning no | ok | route behind right 171 deg, 15 m, not closing | turn_needed_deg 171 | get in: door not in reach > 55950n
+foot, rifle in hand | free 21 4 7 | v 2.3 | turning no | ok | route behind right 149 deg, 64 m, not closing | turn_needed_deg 149 | grenade: not in range > 55950n
+foot, pistol in hand | free 10 8 8 | v 0.0 | turning no | ok | route behind left 162 deg, 38 m, not closing | turn_needed_deg -162 | grenade: not in range > 55150n
+foot, pistol in hand | free 6 11 5 | v 2.3 | turning no | ok | route behind right 127 deg, 20 m, not closing | turn_needed_deg 127 | shoot: no clear shot > 55950n
+foot, rifle in hand | free 14 6 9 | v 5.2 | turning no | ok | route behind left 109 deg, 52 m, not closing | turn_needed_deg -109 | shoot: no clear shot > 55150n
 foot, fists in hand | free 15 8 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | turn_needed_deg -78 | go there > 65250n
 foot, pistol in hand | free 7 4 11 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | turn_needed_deg 64 | go there > 65850n
 foot, fists in hand | free 10 6 9 | v 2.3 | turning no | ok | route right 33 deg, 3 m, closing | turn_needed_deg 33 | go there > 85750n
