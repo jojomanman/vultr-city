@@ -236,11 +236,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   let slow = false, top = 0; pad.throttle = 1; run(sim, 5, () => { slow ||= !!P.stunt?.slow; top = Math.max(top, rc.y); }); pad.throttle = 0;
   check('ramp jump scores a stunt and asks for slow motion', sim.stats.stunts >= 1 && P.score > 0 && slow, `stunts ${sim.stats.stunts}, score ${P.score}, top ${top.toFixed(1)} m, slow ${slow}`);
   for (const o of sim.cars) if (o !== rc) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);   // an empty West Ave
-  rc.body.setTranslation({ x: -84 - 1.9, y: 0.6, z: 30 }, true); rc.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); rc.body.setLinvel({ x: 0, y: 0, z: -5 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true); run(sim, 0.5);
+  rc.body.setTranslation({ x: -84 - 1.9, y: 0.6, z: 30 }, true); rc.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); rc.body.setLinvel({ x: 0, y: 0, z: 0 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  Object.assign(rc, { fresh: true, damage: 0 }); run(sim, 1.5);   // a teleport is no crash: the ramp landing's dents go too
+  const y0 = rc.y; top = 0; tap('punch'); run(sim, 1.5, () => { top = Math.max(top, rc.y); });
+  check('punch in the rocket car hops it', top - y0 > 2.5, `+${(top - y0).toFixed(1)} m`);
+  rc.body.setLinvel({ x: 0, y: 0, z: -5 }, true); run(sim, 0.3);
   pad.shoot = true; run(sim, 1.2); pad.shoot = false;
   check('fire in the rocket car boosts it', rc.speed > 18, `${(rc.speed * 3.6).toFixed(0)} km/h after 1.2 s`);
-  pad.brake = 1; run(sim, 3); pad.brake = 0; const y0 = rc.y; top = 0; tap('punch'); run(sim, 1.5, () => { top = Math.max(top, rc.y); });
-  check('punch in the rocket car hops it', top - y0 > 2.5, `+${(top - y0).toFixed(1)} m`);
   const pd = PADS[0], w = sim.peds.find(p => p.state === 'walk' && !p.rag); put(w, pd.x, pd.z); top = 0; run(sim, 2, () => { top = Math.max(top, w.y); });
   check('launch pad throws a person up as a ragdoll', top > 6, `peak ${top.toFixed(1)} m`);
   P.stickies = 3; P.ammo.rocket = 4; P.weapon = 'rocket'; P.guns.add('rocket'); sim.stands[2].back = 9; rc.boost = 1;
