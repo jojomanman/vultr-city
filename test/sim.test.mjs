@@ -387,6 +387,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   go(2, () => { if (first < 0 && Math.hypot(M.x - x0, M.z - z0) > 0.005) first = i - t0; });
   const walked = Math.hypot(M.x - x0, M.z - z0);
   check('a key moves your own character on the same tick, at walking pace, never far ahead of the server', first === 1 && Math.abs(walked - 4.6) < 0.3 && lead < 0.5 && jerk < 2.3 / 60 * 1.6, `first move on tick ${first}, ${walked.toFixed(2)} m in 2 s, at most ${lead.toFixed(2)} m ahead, biggest step ${(jerk * 100).toFixed(1)} cm`);
+  const tick = [M.x, M.z]; mirror.blend(1, 0, 0.5); const half = Math.hypot(M.x - tick[0], M.z - tick[1]); mirror.blend(1, 0);
+  check('between two ticks it is drawn part of the way', Math.abs(half - 2.3 / 120) < 0.002, `${(half * 100).toFixed(2)} cm back at half a tick`);
   pad.mz = 0; go(1.5);
   check('standing again, the page and the server agree', apart() < 0.03, `${(apart() * 100).toFixed(1)} cm apart`);
   const b = sim.map.buildings.reduce((a, c) => Math.hypot(c.x - P.x, c.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? c : a);

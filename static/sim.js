@@ -1249,8 +1249,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     specials.read({ u8, i8, i16, rad });
     return t;
   };
-  /* The pose a fraction f of the way from the sample before last to the last one (f > 1 runs on ahead when a snapshot is late). */
-  sim.blend = (f, dt) => {
+  /* The pose a fraction f of the way from the sample before last to the last one (f > 1 runs on ahead when a snapshot is late).
+     part = how far the page's clock is into its next tick: your own character is drawn that far from its last tick to this one,
+     or a screen that is not at 60 Hz shows it step twice in one frame and once in the next. */
+  sim.blend = (f, dt, part = 1) => {
     const mix = (a, b) => a + (b - a) * f, turn = (a, b) => a + wrap(b - a) * f;
     if (stamp && stamp[1] - stamp[0] < 1) sim.time = mix(stamp[0], stamp[1]);   // not across a restarted world's jump
     for (const p of [...sim.players, ...sim.peds]) if (p.net) { const [a, b] = p.net; p.x = mix(a.x, b.x); p.y = mix(a.y, b.y); p.z = mix(a.z, b.z); p.h = turn(a.h, b.h); if ('aim' in b) p.aim = turn(a.aim, b.aim); if (p.rag?.net) p.rag.pose = p.rag.net[0].map((q, i) => nlerp(q, p.rag.net[1][i], Math.min(f, 1))); }
@@ -1266,9 +1268,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const P = sim.player;
     if (!P) return;
     const afoot = P.state === 'idle';
-    if (afoot && !own) { own = { x: P.x + slip.x, z: P.z + slip.z, h: P.h, ring: [] }; slip.x = slip.z = 0; }
+    if (afoot && !own) { own = { x: P.x + slip.x, z: P.z + slip.z, h: P.h, ring: [] }; own.wx = own.x; own.wz = own.z; slip.x = slip.z = 0; }
     if (!afoot && own) { if (P.state !== 'driving') { slip.x = own.x - P.x; slip.z = own.z - P.z; } own = null; }
-    if (own) { P.x = own.x; P.z = own.z; P.h = own.h; return; }
+    if (own) { P.x = own.wx + (own.x - own.wx) * part; P.z = own.wz + (own.z - own.wz) * part; P.h = own.h; return; }
     const fade = Math.exp(-dt * 10);   // climbing in, shoved or floored it is where the server has it; the step it had walked ahead melts away
     slip.x *= fade; slip.z *= fade; P.x += slip.x; P.z += slip.z;
   };
@@ -1293,6 +1295,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   sim.predict = u => {
     ticks = ticks + 1 & 0xffff;
     if (!own) return ticks;
+    own.wx = own.x; own.wz = own.z;
     const tilt = hyp(u.mx, u.mz), to = Math.atan2(u.mx, u.mz), v = (u.run ? RUN : WALK) * DT / tilt;
     if (tilt > 0.3) { own.h += clamp(wrap(to - own.h), -9 * DT, 9 * DT); own.x += u.mx * v; own.z += u.mz * v; }
     else if (tilt > 0.02) own.h += clamp(wrap(to - own.h), -10 * DT, 10 * DT);
@@ -1309,6 +1312,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     if (was?.n !== n) return;
     const dx = s.x - was.x, dz = s.z - was.z, k = hyp(dx, dz) > JUMP_M ? 1 : PAY, dh = wrap(s.h - was.h) * k;
     for (const e of [own, ...own.ring]) if (e) { e.x += dx * k; e.z += dz * k; e.h += dh; }
+    own.wx += dx * k; own.wz += dz * k;
   }
   sim.describe = (P = sim.player) => {
     const c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });

@@ -28,6 +28,7 @@
   #stars small { font-size: 11px; letter-spacing: 0; color: var(--dim); margin-left: 6px; }
   #speed { font-size: 22px; font-weight: 700; } #speed small { font-size: 11px; color: var(--dim); font-weight: 400; }
   #ai { right: 18px; top: 18px; width: 348px; max-height: calc(100% - 36px); overflow: hidden; }
+  body.human #ai > :not(.hide-s, #feed) { display: none; }   /* you play: the model's empty boxes go, what happened in the city stays */
   #ai h1 { margin: 0 0 2px; font-size: 15px; font-weight: 700; } #ai h1 span { color: var(--cyan); }
   #lat { color: var(--dim); margin-bottom: 8px; } #lat b { color: var(--ink); font-variant-numeric: tabular-nums; }
   #seen:not([src]) { visibility: hidden; }
@@ -48,7 +49,7 @@
   select option { background: #12141a; }
   #volume { width: 84px; vertical-align: middle; accent-color: var(--pink); }
   #fps { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
-  #keys { left: 50%; transform: translateX(-50%); bottom: 18px; color: var(--dim); padding: 8px 14px; display: none; } #keys b { color: var(--ink); }
+  #keys { left: 18px; bottom: 72px; max-width: 560px; color: var(--dim); padding: 8px 14px; display: none; }   /* above the bar: centred on the bottom edge it covered the model picker */ #keys b { color: var(--ink); }
   #load { position: fixed; inset: 0; display: grid; place-items: center; background: #07080c; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); z-index: 5; }
   @media (max-width: 900px) { #ai { width: 250px; } #feed, .hide-s { display: none; } }
   #stick, #pads, #knob { display: none; }
