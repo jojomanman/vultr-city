@@ -412,10 +412,10 @@ export async function createSim(R, { seed = 7 } = {}) {
     const v = P.foot.via;
     return v ? (move(P, v[0], v[1], speed), hyp(x - P.x, z - P.z)) : move(P, x, z, speed);
   }
-  function enterStep(P, c) {   // walk to the driver's door; a moving car's driver brakes for someone stepping up to it
-    const d = door(c), dist = hyp(d.x - P.x, d.z - P.z);
-    if (dist < 9 && c.brain) c.yieldT = 1.2;
-    if (dist > 1.25 || Math.abs(c.speed) > 3) { footNav(P, d.x, d.z, 5.2); P.v = 5.2; return false; }
+  function enterStep(P, c) {   // run to where the driver's door will be; a driver brakes for someone stepping up to the car
+    const d = door(c), dist = hyp(d.x - P.x, d.z - P.z), lead = c.brain && Math.abs(c.speed) > 3 ? Math.min(3, dist / 5.2) : 0;
+    if (dist < 12 && c.brain) c.yieldT = 1.2;
+    if (dist > 1.25 || Math.abs(c.speed) > 3) { footNav(P, d.x + c.vx * lead, d.z + c.vz * lead, 5.2); P.v = 5.2; return false; }
     halt(P); P.state = 'entering'; P.t = 0; P.car = c; return true;
   }
   function exitCar(P) {
@@ -497,7 +497,7 @@ export async function createSim(R, { seed = 7 } = {}) {
         break;
       }
       case 'enter_vehicle':
-        if (a.tgt.car.driver && a.tgt.car.driver !== P && a.t > 25) return fail('could not catch the car');
+        if (a.tgt.car.brain && a.t > 25) return fail('could not catch the car: try a parked one or one coming towards you');
         enterStep(P, a.tgt.car); break;
       case 'exit_vehicle': done(); break;
       case 'drive_to': {
