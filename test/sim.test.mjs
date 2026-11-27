@@ -172,13 +172,32 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
 }
 { // people: head count, roles, talking pairs, shoppers, reactions
   const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving'), role = r => sim.peds.filter(p => p.role === r);
-  check('30 people on foot, in every role', foot().length === 30 && role('talker').length === 6 && role('shopper').length > 0 && role('jogger').length > 0 && role('route').length > 0, ['talker', 'shopper', 'jogger', 'route'].map(r => r + ' ' + role(r).length).join(', '));
+  check('30 people on foot, in every role', foot().length === 30 && role('talker').length === 6 && role('shopper').length > 0 && role('late').length > 0 && role('sitter').length > 0 && role('diner').length > 0 && role('route').length > 0, ['talker', 'shopper', 'late', 'sitter', 'diner', 'route'].map(r => r + ' ' + role(r).length).join(', '));
   const pair = role('talker').slice(0, 2), at = pair.map(p => [p.x, p.z]);
   const shoppers = role('shopper'), stops = new Set(), resumed = new Set();
   run(sim, 40, () => { for (const p of shoppers) { if (p.state === 'shop') stops.add(p.id); else if (stops.has(p.id)) resumed.add(p.id); } });
   const [a, b] = pair, yawTo = (p, q) => Math.abs(Math.atan2(Math.sin(Math.atan2(q.x - p.x, q.z - p.z) - p.h), Math.cos(Math.atan2(q.x - p.x, q.z - p.z) - p.h)));
   check('a talking pair stays put and faces each other', pair.every((p, i) => p.state === 'chat' && Math.hypot(p.x - at[i][0], p.z - at[i][1]) < 0.5) && yawTo(a, b) < 0.4 && yawTo(b, a) < 0.4, `moved ${pair.map((p, i) => Math.hypot(p.x - at[i][0], p.z - at[i][1]).toFixed(2))}`);
   check('a shopper stops at a window, then walks on', stops.size > 0 && [...stops].some(id => resumed.has(id)), `${stops.size} stopped, ${resumed.size} resumed`);
+  {   // walking is the default: runners are only the late (and the frightened); sitters take benches, diners queue
+    const sim2 = await createSim(RAPIER), calmFast = new Set(), sat = new Set(), queued = new Set(), stood = new Set();
+    let maxLine = 0, shared = false;
+    run(sim2, 90, () => {
+      for (const p of sim2.peds) {
+        if (p.state === 'walk' && p.v > 2.5) calmFast.add(p.id);
+        if (p.state === 'sit' && p.v === 0) sat.add(p.id); else if (sat.has(p.id) && p.state === 'walk') stood.add(p.id);
+        if (p.state === 'queue') queued.add(p.id);
+      }
+      maxLine = Math.max(maxLine, sim2.queue.length);
+      shared ||= sim2.benches.some(b => sim2.peds.filter(p => p.bench === b).length > 1);
+    });
+    const runners = sim2.peds.filter(p => p.state === 'jog').length;
+    check('people walk unless late; the late stop running', calmFast.size === 0 && runners === 0, `${calmFast.size} fast walkers, ${runners} still running at 90 s`);
+    check('sitters sit on a bench, one each, then walk on', sat.size > 0 && stood.size > 0 && !shared, `${sat.size} sat, ${stood.size} got up`);
+    check('diners queue at the noodle bar, at most 4', queued.size > 0 && maxLine <= 4, `${queued.size} queued, longest line ${maxLine}`);
+    const line = sim2.crowd().split('\n'), id = line[0].split(' ')[0];
+    check('crowd table + orders for an NPC brain', line.length === 30 && sim2.order(id, 'flee', 'you') && sim2.peds.find(p => p.id === id).state === 'flee' && !sim2.order(id, 'dance') && !sim2.order('nobody', 'walk'), line[0]);
+  }
 }
 {
   const sim = await createSim(RAPIER); sim.mode = 'human'; run(sim, 1);
