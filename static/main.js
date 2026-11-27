@@ -192,8 +192,8 @@ function graph(now) {
     ${n ? `<path class="edge hang" d="M312,${ay} H326 V${y3 + 16} H312" marker-end="url(#ar)"/>` : ''}
     ${box(d.intent ? 'on' : '', 66, y3, 246, 32, cut(d.intent || 'no intent yet', 40), cut(`${d.target || 'no target'} · ${d.verdict}`, 40))}
     <path class="edge" d="M189,${y3 + 32} V${yc}" marker-end="url(#ar)"/>
-    ${box('ctl', 66, yc, 246, 22, cut(AI.scripted ? 'script (planner offline)' : AI.ctl.by || 'controls: no answer yet', 28))}
-    <text id="gctl" class="rate" x="304" y="${yc + 15}" text-anchor="end"></text>
+    ${box('ctl', 66, yc, 246, 22, cut(AI.scripted ? 'script (planner offline)' : AI.ctl.by || 'controls: no answer yet', 26))}
+    <text id="gctl" class="rate" x="306" y="${yc + 15}" text-anchor="end"></text>
     <path class="edge" d="M189,${yc + 22} V${yp}" marker-end="url(#ar)"/>
     ${box('pad', 66, yp, 246, 22, '')}<text id="gpad" class="padt" x="74" y="${yp + 15}"></text></svg>`;
 }
@@ -210,7 +210,7 @@ function hud() {
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
-  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s · ${ctlMs(c)} ms` : '';
+  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s` : '';
   $('feed').innerHTML = sim.feed.slice(-4).reverse().map(f => `<li>${esc(f.text)}</li>`).join('');
 }
 
