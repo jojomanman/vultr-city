@@ -109,13 +109,14 @@ export function createEgo(sim) {
     }
     return d < 1.3 ? 'hit: in reach' : 'hit: not in reach';
   }
-  /* The controller's question: the r5-bars line (driver.SHOTS are in this exact format), with LOOP next to STUCK. */
+  /* The controller's question: the r5-bars line (driver.SHOTS are in this exact format), with LOOP next to STUCK and the
+     route's bearing once more as a signed number: flash mixed up the sides from the words alone. */
   ego.line = (intent, sense) => {
     const B = body(), g = ego.target, wp = ego.route[0];
     const r = wp ? rel(wp.x, wp.z, B) : null, turn = Math.round((ego.turn || 0) / 10) * 10;
     return [B.c ? 'car' : `foot, ${sense.weapon} in hand`, `free ${sense.free.ahead} ${sense.free.left} ${sense.free.right}`,
       `v ${Math.abs(B.c ? B.c.speed : B.P.v).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
-      ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none',
+      ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
       want(intent, B, g, sense)].join(' | ');
   };
 

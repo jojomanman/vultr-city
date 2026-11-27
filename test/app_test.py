@@ -62,7 +62,7 @@ for ep in ("plan", "decide"):
     ok(f"{ep}: bad base64 -> 400", req(f"/api/{ep}", {"session": "a", "frame": "***", "state": {}})[0] == 400)
     ok(f"{ep}: oversized state -> 400", req(f"/api/{ep}", {"session": "a", "frame": fr, "state": {"x": "y" * 7000}})[0] == 400)
     ok(f"{ep}: oversized frame -> 400", req(f"/api/{ep}", {"session": "a", "frame": "A" * 200004, "state": {}})[0] == 400)
-line = "foot, fists in hand | free 20 4 8 | v 2.3 | turning no | ok | route ahead, 9 m, closing | hit: not in reach"
+line = "foot, fists in hand | free 20 4 8 | v 2.3 | turning no | ok | route ahead, 9 m, closing | turn_needed_deg 0 | hit: not in reach"
 for name, b in (("not json", None), ("no line", {"session": "a", "driving": False, "frame_no": 1}), ("line not text", {"session": "a", "line": 5, "driving": False, "frame_no": 1}),
                 ("empty line", {"session": "a", "line": "", "driving": False, "frame_no": 1}), ("oversized line", {"session": "a", "line": "x" * 401, "driving": False, "frame_no": 1}),
                 ("driving not a flag", {"session": "a", "line": line, "driving": "no", "frame_no": 1}), ("frame_no not a number", {"session": "a", "line": line, "driving": False, "frame_no": "x"})):

@@ -33,7 +33,7 @@ def turn(b):
 def head(who, free, v, w, stuck, b, d, closing):
     spin = "no" if abs(w) < 10 else f"{'right' if w > 0 else 'left'} {abs(w)}"
     return (f"{who} | free {free[0]} {free[1]} {free[2]} | v {v:.1f} | turning {spin} | {f'STUCK {stuck} s' if stuck else 'ok'}"
-            f" | route {side(b)}, {d} m, {'closing' if closing else 'not closing'} | ")
+            f" | route {side(b)}, {d} m, {'closing' if closing else 'not closing'} | turn_needed_deg {b} | ")
 
 
 def foot(R):
