@@ -296,7 +296,26 @@ function pedView(p, scene, me = false) {
   const hand = model.getObjectByName('hand_r'), act = {};
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
-  const forward = new THREE.Vector3(), qT = new THREE.Quaternion();
+  const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), qW = new THREE.Quaternion(), vW = new THREE.Vector3();
+  /* Down: every bone the sim names takes its body's rotation times the offset it had to that body when the fall began,
+     parents first, so the mesh lies exactly as the physics does; the mixer is paused, hands and the lower spine hold
+     the pose they fell in. Back up: that lying pose, rebased on the new root, slerps into a crouch, then to standing. */
+  const bones = [], pelvis = model.getObjectByName('pelvis');
+  model.traverse(o => o.isBone && bones.push(o));
+  let rig = null, from = null, fromAt = null, upT = 0;   // upT: the renderer's own get-up clock (a mirror's p.t is not sent)
+  const follow = () => {
+    root.updateMatrixWorld(true);
+    rig ||= p.rag.names.map((n, i) => {
+      const bone = model.getObjectByName(n), r = p.rag[i].rotation(), t = p.rag[i].translation(), inv = new THREE.Quaternion(r.x, r.y, r.z, r.w).invert();
+      return { bone, q: inv.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion())), at: bone.getWorldPosition(new THREE.Vector3()).sub(vW.set(t.x, t.y, t.z)).applyQuaternion(inv) };
+    });
+    rig.forEach(({ bone, q, at }, i) => {
+      const r = p.rag[i].rotation(), t = p.rag[i].translation();
+      qT.set(r.x, r.y, r.z, r.w); bone.parent.getWorldQuaternion(qW);
+      if (bone === pelvis) bone.position.copy(bone.parent.worldToLocal(vW.copy(at).applyQuaternion(qT).add(forward.set(t.x, t.y, t.z))));
+      bone.quaternion.copy(qW.invert().multiply(qT.multiply(q)));
+    });
+  };
   act.Aim_Top.play().setEffectiveWeight(0);   // arms and chest of the aim pose, laid over the legs-only gaits while armed and moving
   /* Crossfade to a clip. A once-clip runs `span` seconds (the sim's own timer; negative = played backwards) and holds its last frame; `tag` restarts it. */
   const play = (name, once = 0, tag = '', span = 0) => {
@@ -317,19 +336,25 @@ function pedView(p, scene, me = false) {
     }
     sp += (Math.hypot(p.x - lx, p.z - lz) / Math.max(dt, 1e-3) - sp) * Math.min(1, dt * 10); lx = p.x; lz = p.z;
     if (p.rag) {
-      if (!wasRag) { wasRag = true; play('Death01', 1); }
-      const t = p.rag[0].translation(), q = p.rag[0].rotation();
-      forward.set(0, 1, 0).applyQuaternion(qT.set(q.x, q.y, q.z, q.w)); forward.y = 0;
-      if (forward.lengthSq() > 0.09) root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(forward.x, forward.z)); else root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
-      root.position.set(t.x, Math.max(p.y, t.y - 0.2), t.z);
+      if (!wasRag) { wasRag = true; rig = null; from = null; p.rag.names || play('Death01', 1); }
+      root.position.set(p.x, p.y, p.z);
+      if (p.rag.names) return follow();
+      return mixer.update(dt);   // a mirror has no bodies, only where the server's torso lies: the fall clip
     } else {
-      wasRag = false; root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
+      if (wasRag) {
+        wasRag = false; pelvis.getWorldPosition(vW); pelvis.getWorldQuaternion(qW);
+        root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h); root.updateMatrixWorld(true);
+        from = bones.map(b => b.quaternion.clone());
+        from[bones.indexOf(pelvis)] = pelvis.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qW);
+        fromAt = pelvis.parent.worldToLocal(vW.clone()); upT = 0;
+      }
+      root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
       const moving = sp > 0.3, legs = p.weapon ? '_Legs' : '';
       if (p.strike) {
         if (p.strike !== lastStrike) { lastStrike = p.strike; punches++; }
         play(p.strike.type === 'kick' || punches % 2 ? 'Punch_Cross' : 'Punch_Jab', 1, '#' + punches, p.strike.type === 'kick' ? 0.52 : 0.32);   // the library has no kick clip
       } else if (p.state === 'stagger') play('Hit_Chest', 1, '', 0.6);
-      else if (p.state === 'getup') play('Death01', 1, 'up', -1);   // no get-up clip either: the fall, backwards
+      else if (p.state === 'getup') play(upT < 0.45 ? 'Crouch_Idle_Loop' : 'Idle_Loop');   // no get-up clip: the lying pose blends into a crouch, then stands
       else if (p.state === 'entering') play('Interact', 1, '', 0.6);
       else if (p.weapon && !moving) play('Pistol_Aim_Neutral');
       else if (p.state === 'fight' && !moving) play('Punch_Enter', 1);
@@ -341,6 +366,12 @@ function pedView(p, scene, me = false) {
     aimW += ((cur && cur.getClip().name.endsWith('_Legs') ? 1 : 0) - aimW) * Math.min(1, dt * 12);
     act.Aim_Top.setEffectiveWeight(aimW);
     mixer.update(dt);
+    if (from) {
+      upT += dt; const w = Math.min(1, upT / 0.5), k = w * w * (3 - 2 * w);
+      bones.forEach((b, i) => b.quaternion.slerpQuaternions(from[i], qW.copy(b.quaternion), k));
+      pelvis.position.lerpVectors(fromAt, vW.copy(pelvis.position), k);
+      if (w >= 1) from = null;
+    }
   }, { root });
 }
 

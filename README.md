@@ -31,10 +31,30 @@ within 5 s) gives the old private city stepped in the browser, where the model p
   everything, `sim.blend(f)` draws one snapshot interval (33 ms) in the past between them (runs on ahead up to one interval when a snapshot is
   late). You wear the red jacket, the others the colour of their slot. Anything new the page should see of the world
   must go through `sim.snapshot`/`sim.apply` (or an event), or it exists only on the server.
-- Not mirrored yet: ragdoll limbs (a downed body plays the death clip where the server's torso lies), flying debris,
+- Not mirrored yet: ragdoll limbs (a downed body plays the death clip where the server's torso lies; see Ragdoll below), flying debris,
   pushed crates, pickups, per-player stats (cash, health and grenades are).
 - Tests: `test/sim.test.mjs` (snapshot/apply/blend round trip), `test/mp_test.py [players] [seconds] [ws url]`.
   Needs `websockets` (requirements.txt) and node on the host; the unit has `MemoryMax=800M` (python + node).
+
+Ragdoll (branch p-ragdoll, 27 Nov 19:15; Jonas 15:50 "improve ragdoll", 18:34 "should not trigger accidentally, and not too little. Inspo from gta"):
+- `knock(p, ix, iy, iz, at)` in sim.js: 11 bodies named after the bones they drive (pelvis, spine_03, Head, upper/lower
+  arms, thighs, calves), human mass shares (75 kg), hinge knees/elbows and limited ball joints (per-axis limits through
+  the raw joint set), joint friction, CCD, 8 extra solver iterations on ragdoll bodies only, settle damping after 1.2 s,
+  a ground guard for limbs rammed under the heightfield. `at` = height of the blow: parts near it leave fastest.
+- Triggers (GTA-like: small hits flinch, strong hits floor): punch = stagger, floors only at hp <= 0; kick floors a
+  staggered or hurt (hp < 35) person; gunshot = stagger, floors on the killing round; car = stagger under 6 m/s
+  (~20 km/h, from 3.2 m/s), ragdoll above; blast = ragdoll inside 75 % of the radius, stagger at the edge; fall =
+  ragdoll when falling faster than 9 m/s (~4 m drop), damage (v - 8) x 9; pulled out of a car = ragdoll. Up again
+  after 3.2 s (peds) / 2.4 s (player) once the pelvis is still (< 0.4 m/s), at the latest 6 / 5 s.
+- actors.js: the mesh follows the bodies bone by bone (offsets taken when the fall begins); the get-up slerps the
+  lying pose into a crouch over 0.5 s, then stands, facing the way a body rises (off the back toward the feet).
+  The mirror has no bodies yet: it keeps the death clip at the server's torso. To mirror limbs, send 11 quaternions per
+  downed person (`p.rag[i].rotation()`, order `p.rag.names`) and give the mirror's `lying(p)` those with `names`.
+- `node test/ragdoll.mjs [sim.js]`: punch, kick, pistol, grenade, car, 12 m fall; joint stretch, sinking, bends,
+  head spin, time to rest, speed at get-up. Before (master b7415ba): head turned 180 deg, head spin up to 107 rad/s,
+  a part 37 cm under the ground after a blast, blast and car victims still sliding 0.9 m/s when standing up, a 12 m
+  fall did nothing. After: head 52-93 deg, every case floored and up again; open: hard falls and blasts keep moving
+  at the get-up (0.4-3 m/s on a limb), an extra ~1-3 ms per step with 8 people down (box load, not measured clean).
 
 People (branch p-world, 27 Nov 18:55; Jonas 18:19 "goofy that all the AI npcs always run", 18:30 "a world that reacts"):
 - Walk by default; only the late run (until they catch up), the frightened flee, fighters chase. Roles by seed:

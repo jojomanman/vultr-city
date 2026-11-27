@@ -328,27 +328,51 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     p.body.setEnabled(true); p.body.setTranslation({ x: d.x, y: groundH(d.x, d.z) + 0.05, z: d.z }, true); p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     p.x = d.x; p.z = d.z; p.y = groundH(d.x, d.z); p.h = c.h; p.car = null; p.state = p.isPlayer ? 'idle' : 'walk'; p.t = 0; c.driver = null;
   }
-  /* Knocked off their feet: the capsule is swapped for six jointed bodies that fall as physics decides. */
-  function knock(p, ix, iy, iz) {
+  /* Knocked off their feet: the capsule is swapped for eleven jointed bodies named after the bones they drive, with
+     human mass shares (trunk half the body, a thigh a tenth) and the ranges real joints have, so knees and elbows only
+     fold one way and the head cannot turn round. Ball joints get per-axis limits through the raw joint set (the JS
+     wrapper only exposes them on hinges) and a light velocity motor as joint friction, so limbs settle instead of
+     swinging. `at` is the height of the blow in metres: parts near it leave fastest, so a punch tips the head back
+     and a bumper sweeps the legs, instead of the whole doll sliding off as one block; null throws all parts alike. */
+  const RAG = [   // bone, parent part, centre x y, collider, kg, joint x y, limits [x (+ = top tips forward), twist, z (+ = toward the left)]
+    ['pelvis', -1, 0, 0.98, () => R.ColliderDesc.cuboid(0.15, 0.1, 0.1), 16],
+    ['spine_03', 0, 0, 1.3, () => R.ColliderDesc.cuboid(0.18, 0.2, 0.11), 21, 0, 1.09, [[-0.4, 0.9], [-0.5, 0.5], [-0.4, 0.4]]],
+    ['Head', 1, 0, 1.66, () => R.ColliderDesc.ball(0.11), 5.3, 0, 1.52, [[-0.7, 0.9], [-1.1, 1.1], [-0.5, 0.5]]],
+    ...[1, -1].flatMap(s => [
+      [`upperarm_${s > 0 ? 'l' : 'r'}`, 1, s * 0.23, 1.32, () => R.ColliderDesc.capsule(0.1, 0.06), 2.1, s * 0.23, 1.46, [[-2.6, 0.8], [-0.8, 0.8], s > 0 ? [-0.3, 1.5] : [-1.5, 0.3]]],
+      [`lowerarm_${s > 0 ? 'l' : 'r'}`, 3 + (s < 0) * 4, s * 0.23, 1.05, () => R.ColliderDesc.capsule(0.1, 0.06), 1.7, s * 0.23, 1.18, [-2.4, 0]],
+      [`thigh_${s > 0 ? 'l' : 'r'}`, 0, s * 0.1, 0.71, () => R.ColliderDesc.capsule(0.15, 0.07), 7.5, s * 0.1, 0.92, [[-1.9, 0.4], [-0.5, 0.5], s > 0 ? [-0.2, 0.8] : [-0.8, 0.2]]],
+      [`calf_${s > 0 ? 'l' : 'r'}`, 5 + (s < 0) * 4, s * 0.1, 0.27, () => R.ColliderDesc.capsule(0.16, 0.065), 4.6, s * 0.1, 0.5, [0, 2.4]],
+    ]),
+  ];
+  function knock(p, ix, iy, iz, at = null) {
     if (p.rag || p.state === 'driving') return;
-    const sh = Math.sin(p.h), ch = Math.cos(p.h), base = p.body.translation(), q = yawQuat(p.h), parts = [];
-    const part = (lx, ly, shape, mass) => {
-      const b = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(base.x + lx * ch, base.y + ly, base.z - lx * sh).setRotation(q).setLinearDamping(0.15).setAngularDamping(2.2).setLinvel(ix, iy, iz));
-      world.createCollider(shape.setMass(mass).setFriction(0.9).setRestitution(0.05).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), b);
-      parts.push(b); return b;
-    };
-    const joint = (a, b, ax, ay, bx, by) => world.createImpulseJoint(R.JointData.spherical({ x: ax, y: ay, z: 0 }, { x: bx, y: by, z: 0 }), a, b, true);
-    const torso = part(0, 1.2, R.ColliderDesc.cuboid(0.2, 0.3, 0.12), 40);
-    joint(torso, part(0, 1.66, R.ColliderDesc.ball(0.12), 6), 0, 0.33, 0, -0.13);
-    for (const s of [1, -1]) {
-      joint(torso, part(s * 0.27, 1.17, R.ColliderDesc.capsule(0.24, 0.06), 5), s * 0.25, 0.26, 0, 0.29);
-      joint(torso, part(s * 0.1, 0.45, R.ColliderDesc.capsule(0.36, 0.08), 12), s * 0.1, -0.3, 0, 0.45);
+    const sh = Math.sin(p.h), ch = Math.cos(p.h), base = p.body.translation(), v0 = p.body.linvel(), q = yawQuat(p.h), parts = [];
+    for (const [, parent, lx, ly, shape, mass, jx, jy, lim] of RAG) {
+      const w = at === null ? 1 : 0.25 + 1.25 * Math.max(0, 1 - Math.abs(ly - at) / 1.1);
+      const b = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(base.x + lx * ch, base.y + ly, base.z - lx * sh).setRotation(q)
+        .setLinvel(v0.x + ix * w, v0.y + iy * w, v0.z + iz * w).setLinearDamping(0.1).setAngularDamping(0.6).setCcdEnabled(true).setAdditionalSolverIterations(8));   // without: joints stretched 12 cm and limits gave way under a kick or a blast; with: 1-3 cm
+      world.createCollider(shape().setMass(mass).setFriction(0.8).setRestitution(0.05).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), b);
+      parts.push(b);
+      if (parent < 0) continue;
+      const P = RAG[parent], a1 = { x: jx - P[2], y: jy - P[3], z: 0 }, a2 = { x: jx - lx, y: jy - ly, z: 0 };
+      const hinge = typeof lim[0] === 'number', j = world.createImpulseJoint(hinge ? R.JointData.revolute(a1, a2, { x: 1, y: 0, z: 0 }) : R.JointData.spherical(a1, a2), parts[parent], b, true);
+      for (const [k, [lo, hi]] of (hinge ? [lim] : lim).entries()) {
+        j.rawSet.jointSetLimits(j.handle, 3 + k, lo, hi);
+        j.rawSet.jointConfigureMotorVelocity(j.handle, 3 + k, 0, 0.6);
+      }
     }
-    torso.setAngvel({ x: iz * 1.4, y: (rnd() - 0.5) * 4, z: -ix * 1.4 }, true);
+    parts.names = RAG.map(r => r[0]);
     p.body.setEnabled(false); p.rag = parts; p.state = 'down'; p.t = 0; p.strike = null;
   }
+  const resting = p => { const v = p.rag[0].linvel(); return hyp(v.x, v.y, v.z) < 0.4; };
+  /* Back on the feet where the pelvis lies, facing the way a body gets up: off the back toward the feet, off the
+     front toward the head. `prone` tells the renderer which way round the get-up blend starts. */
   function unrag(p) {
-    const t = p.rag[0].translation();
+    const t = p.rag[0].translation(), head = p.rag[2].translation(), f = p.rag[0].rotation();
+    p.prone = 2 * (f.y * f.z - f.w * f.x) < 0;   // the pelvis's forward axis points down
+    const dx = head.x - t.x, dz = head.z - t.z;
+    if (dx * dx + dz * dz > 0.01) p.h = p.prone ? Math.atan2(dx, dz) : Math.atan2(-dx, -dz);
     for (const b of p.rag) world.removeRigidBody(b);
     p.rag = null;
     let x = t.x, z = t.z;
@@ -366,7 +390,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       o.hp -= (att.isPlayer ? (kick ? 26 : 16) : (kick ? 12 : 7)); o.lastHit = sim.time;
       sim.events.push({ type: 'hit', kick, x: o.x - nx * 0.25, y: o.y + (kick ? 1.0 : 1.5), z: o.z - nz * 0.25 });
       if (o.hp <= 0 || (kick && (o.state === 'stagger' || o.hp < 35))) {
-        knock(o, nx * (kick ? 4.5 : 3.2), 2.2, nz * (kick ? 4.5 : 3.2));
+        knock(o, nx * (kick ? 4.5 : 3.6), 1.6, nz * (kick ? 4.5 : 3.6), kick ? 1.1 : 1.6);
         if (o.hp <= 0) att.isPlayer ? knockedOut(o, att) : say(`${att.id} knocked ${o.isPlayer ? 'you' : o.id} out`);
       } else { o.state = 'stagger'; o.t = 0; o.strike = null; o.push = { x: nx * (kick ? 3.4 : 2.2), z: nz * (kick ? 3.4 : 2.2) }; }
       if (att.isPlayer) provoke(o);
@@ -393,7 +417,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach });
     if (!hit) return;
     hit.hp -= G.damage; hit.lastHit = sim.time;
-    if (hit.hp <= 0) { knock(hit, sh * 5, 1.8, ch * 5); knockedOut(hit, P); } else { hit.state = 'stagger'; hit.t = 0; hit.strike = null; hit.push = { x: sh * 1.5, z: ch * 1.5 }; }
+    if (hit.hp <= 0) { knock(hit, sh * 4, 1.2, ch * 4, 1.3); knockedOut(hit, P); } else { hit.state = 'stagger'; hit.t = 0; hit.strike = null; hit.push = { x: sh * 1.5, z: ch * 1.5 }; }
     provoke(hit);
   }
   /* The cash goes to whoever did it; a blast has no owner, so the nearest player gets it. */
@@ -434,7 +458,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       const dx = p.x - x, dz = p.z - z, d = hyp(dx, dz) || 0.01, k = 1 - d / R0, alive = p.hp > 0;
       if (k <= 0 || p.state === 'driving') continue;
       p.hp -= 130 * k; p.lastHit = sim.time;
-      knock(p, dx / d * 9 * k, 3 + 6 * k, dz / d * 9 * k);   // no-op for someone already down: they get the shove below
+      if (k < 0.25 && p.hp > 0 && !p.rag) { Object.assign(p, { state: 'stagger', t: 0, strike: null, push: { x: dx / d * 3, z: dz / d * 3 } }); continue; }   // the edge of a blast rocks you, it does not throw you
+      knock(p, dx / d * 5 * k, 2 + 4 * k, dz / d * 5 * k);   // no-op for someone already down: they get the shove below
       for (const b of p.rag) b.applyImpulse({ x: dx / d * 7 * k * b.mass(), y: 5 * k * b.mass(), z: dz / d * 7 * k * b.mass() }, true);
       if (!p.isPlayer && alive && p.hp <= 0) knockedOut(p);
     }
@@ -561,7 +586,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         if (p.t > 0.4) { p.state = p.mood || p.home; p.t = 0; }
         break;
       case 'down':
-        if (p.t > (p.hp <= 0 ? 22 : 3.2)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.seen = false; p.state = 'getup'; p.t = 0; }
+        if (p.t > (p.hp <= 0 ? 22 : 3.2) && (resting(p) || p.t > 6)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.seen = false; p.state = 'getup'; p.t = 0; }
         break;
       case 'getup': halt(p); p.v = 0; if (p.t > 1.1) { p.state = p.mood || p.home; p.t = 0; p.wp = nearestWp(p); } break;
     }
@@ -699,7 +724,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         if (P.t > 0.65) {
           const c = P.car, old = c.driver;
           if (Math.abs(c.speed) > 4 || hyp(door(c, P).x - P.x, door(c, P).z - P.z) > 2.2) { P.state = 'idle'; P.car = null; break; }
-          if (old) { unseat(old, c); const sh = Math.sin(c.h), ch = Math.cos(c.h); old.hp -= 8; knock(old, ch * 3.2, 1.6, -sh * 3.2); old.mood = old.tough ? 'fight' : 'flee'; provoke(old); }
+          if (old) { unseat(old, c); const sh = Math.sin(c.h), ch = Math.cos(c.h); old.hp -= 8; knock(old, ch * 3.2, 1.6, -sh * 3.2, 1); old.mood = old.tough ? 'fight' : 'flee'; provoke(old); }
           seat(P, c); c.brain = null; c.mem = {}; c.yieldT = 0; c.panic = 0;
           if (!c.stolen) { c.stolen = true; sim.stats.stolen++; say(old ? `pulled ${old.id} out and stole ${c.id} (${c.color} ${c.type})` : `stole parked ${c.id} (${c.color} ${c.type})`); sim.events.push({ type: 'steal', car: c }); }
         }
@@ -709,7 +734,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         if (P.t > 0.35) { P.state = 'idle'; P.t = 0; }
         return;
       case 'down':
-        if (P.t > (P.hp <= 0 ? 4.5 : 2.4)) {
+        if (P.t > (P.hp <= 0 ? 4.5 : 2.4) && (resting(P) || P.t > 5)) {
           unrag(P); P.state = 'getup'; P.t = 0;
           if (P.hp <= 0) {   // knocked out: wake up outside the hotel, lighter in the pocket
             const fine = Math.min(P.cash, 150), h = PLACES[2];
@@ -916,14 +941,27 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of everyone()) {
       if (p.state === 'driving') { p.x = p.car.x; p.z = p.car.z; p.y = p.car.y; p.h = p.car.h; continue; }
       const t = (p.rag ? p.rag[0] : p.body).translation();
-      p.x = t.x; p.z = t.z; p.y = p.rag ? t.y : t.y;
-      if (p.rag || p.state === 'entering') continue;
+      const fell = (t.y - p.y) / DT;   // measured, so a body put somewhere by hand does not count as falling
+      p.x = t.x; p.z = t.z; p.y = t.y;
+      if (p.rag) {   // a light limb rammed through the ground by the heavy trunk stays caught under the heightfield: lift it back out
+        if (p.t > 1.2 && !p.rag.settled) { p.rag.settled = true; for (const b of p.rag) { b.setLinearDamping(1.5); b.setAngularDamping(4); } }   // after the fall, limbs pressed against their limits kept writhing for seconds
+        for (const b of p.rag) { const q = b.translation(), g = groundH(q.x, q.z); if (q.y < g) { b.setTranslation({ x: q.x, y: g + 0.06, z: q.z }, true); const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(0, v.y), z: v.z }, true); } }
+        continue;
+      }
+      if (p.state === 'entering') continue;
+      const vy = Math.max(fell, p.body.linvel().y);
+      if (vy < -9 && t.y - groundH(t.x, t.z) < -vy * 0.08) {   // a fall from about 4 m or more: limp just before the ground, hurt by the speed
+        p.hp -= (-vy - 8) * 9; p.lastHit = sim.time; knock(p, 0, 0, 0);
+        if (!p.isPlayer && p.hp <= 0) knockedOut(p);
+        continue;
+      }
       for (const c of fast) {   // run over: thrown the way the car was going
         const sp = hyp(c.vx, c.vz);
         const [lx, lz] = local(c, p.x, p.z);
         if (Math.abs(lx) > c.T.hx + 0.3 || Math.abs(lz) > c.T.hz + 0.3) continue;
         p.hp -= (sp - 2) * 7; p.lastHit = sim.time;
-        knock(p, c.vx * 0.9, 2.5 + sp * 0.12, c.vz * 0.9);
+        if (sp < 6 && p.hp > 0) { Object.assign(p, { state: 'stagger', t: 0, strike: null, push: { x: c.vx * 0.8, z: c.vz * 0.8 } }); break; }   // a bump under ~20 km/h shoves, it does not floor anyone
+        knock(p, c.vx * 0.9, 2.5 + sp * 0.12, c.vz * 0.9, 0.45);   // bumper height: the legs go first and the body folds onto the bonnet
         sim.events.push({ type: 'hit', kick: true, x: p.x, y: p.y + 1, z: p.z });
         if (c.driver?.isPlayer && !p.isPlayer) { provoke(p); if (p.hp <= 0) knockedOut(p, c.driver); else say(`ran over ${p.id}`); }
         if (p.isPlayer) say(`hit by ${c.id}`);
@@ -1051,6 +1089,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   };
   sim.say = say;
   sim.resolve = resolve; sim.clearLine = clearLine;   // ego.js: route and target for the AI's map and state line
+  sim.knock = knock; sim.explode = explode;   // for tests and the world server: a hit or a blast without staging one
   for (const c of sim.cars) readCar(c);
   return sim;
 }
