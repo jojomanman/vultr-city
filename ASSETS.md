@@ -22,5 +22,8 @@ from https://github.com/mrdoob/three.js/tree/r170/examples/jsm.
 |---|---|---|
 | `static/models/cars/sedan.glb`, `sedan-sports.glb`, `suv.glb`, `police.glb`, `Textures/colormap.png` | Kenney Car Kit 3.1 by Kenney, https://kenney.nl/assets/car-kit (`Models/GLB format/`) | CC0, `License.txt` in the kit |
 
-Sim type to model: `sedan` = `sedan.glb`, `sport` = `sedan-sports.glb`, `suv` = `suv.glb`; every fourth sedan by id
-(`car4`, `car8`, ...) is `police.glb`, fitted to the sedan collider. The four models share the one colour atlas.
+| `static/models/cars/carconcept.glb` | "Car Concept" by Eric Chadwick, © 2024 Darmstadt Graphics Group GmbH (Khronos glTF-Sample-Assets, `Models/CarConcept`), https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept | CC-BY 4.0. Changed: Khronos logos removed (not covered by the licence: plate texture blacked, tyre-sidewall lettering ring-averaged away), textures capped at 512 px, simplified to 20 % with gltfpack (`-si 0.2 -kn -km`), material variants dropped; `tools/carconcept_clean.py` |
+
+Sim type to model: `sedan` = `sedan.glb`, `sport` = `carconcept.glb`, `suv` = `suv.glb`; every fourth sedan by id
+(`car4`, `car8`, ...) is `police.glb`, fitted to the sedan collider. The Kit models share the one colour atlas;
+`sedan-sports.glb` is kept but unused.
