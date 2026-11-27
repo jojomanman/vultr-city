@@ -27,7 +27,7 @@ function tick() {
   sim.step(); for (const e of sim.events) if (e.type !== 'steal') events.push(e.car ? { ...e, car: e.car.id } : e);
   if (++n % SNAP_EVERY) return null;
   for (const [id, t] of seen) if (sim.time - t > IDLE_S) { sim.leave(id); seen.delete(id); }   // a socket that died without a leave
-  const snap = JSON.stringify({ t: 'snap', ...sim.snapshot(), events });
+  const { t: time, ...world } = sim.snapshot(), snap = JSON.stringify({ t: 'snap', time, ...world, events });
   events = [];
   return snap;
 }
