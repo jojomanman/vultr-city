@@ -25,12 +25,16 @@
   #lat { color: var(--dim); margin-bottom: 8px; } #lat b { color: var(--ink); font-variant-numeric: tabular-nums; }
   #seen:not([src]) { visibility: hidden; }
   #seen { width: 100%; border-radius: 8px; display: block; margin: 4px 0 10px; background: #000; aspect-ratio: 600 / 216; }
-  #goal { font-size: 16px; font-weight: 700; margin: 2px 0 8px; min-height: 22px; }
-  #act { font: 600 13px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cyan); } #why { color: var(--dim); min-height: 18px; }
-  #motive { color: var(--pink); font-weight: 600; margin: 2px 0 8px; min-height: 18px; }
-  #pad { font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: #ffd166; margin: 2px 0 10px; white-space: pre; min-height: 17px; } .bad { color: #ff7a6a; }
+  #graph svg { display: block; margin: 4px 0 8px; overflow: visible; } .bad { color: #ff7a6a; }
+  #graph text { font: 600 10.5px system-ui, sans-serif; fill: var(--ink); } #graph .sub { fill: var(--pink); font-weight: 500; font-size: 9.5px; }
+  #graph .lv { font: 10px ui-monospace, Menlo, monospace; fill: var(--dim); } #graph .rate, #graph .padt { font: 9.5px ui-monospace, Menlo, monospace; fill: #ffd166; } #graph .rep { fill: var(--pink); }
+  .node rect { fill: rgba(255, 255, 255, 0.05); stroke: rgba(255, 255, 255, 0.16); } .node.on rect { stroke: var(--cyan); filter: drop-shadow(0 0 4px var(--cyan)); }
+  .node.done rect { stroke: #7dffa8; } .node.done text { fill: var(--dim); } .node.failed rect { stroke: #ff5a4a; } .node.ctl rect { stroke: #ffd166; } .node.pad rect { stroke: rgba(255, 209, 102, 0.4); }
+  #graph .edge { fill: none; stroke: rgba(34, 230, 255, 0.45); stroke-width: 1.2; } #graph .loop { fill: none; stroke: rgba(255, 45, 149, 0.35); stroke-width: 1.2; stroke-dasharray: 3 4; animation: run 1.4s linear infinite; }
+  #graph .loop.hot { stroke: var(--pink); stroke-width: 2; animation-duration: 0.45s; } .flash { animation: flash 0.5s steps(2) infinite; }
+  @keyframes run { to { stroke-dashoffset: -14; } } @keyframes flash { 50% { opacity: 0.25; } }
   ul { list-style: none; margin: 4px 0 10px; padding: 0; } li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
-  #log li { font: 11px ui-monospace, "SF Mono", Menlo, monospace; } #log li:first-child, #feed li:first-child { color: var(--ink); }
+  #feed li:first-child { color: var(--ink); }
   #bar { left: 18px; bottom: 18px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
   button, select { font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; padding: 7px 12px; cursor: pointer; }
   button#mode { background: var(--pink); border-color: var(--pink); font-weight: 700; }
@@ -38,7 +42,7 @@
   #fps { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
   #keys { left: 50%; transform: translateX(-50%); bottom: 18px; color: var(--dim); padding: 8px 14px; display: none; } #keys b { color: var(--ink); }
   #load { position: fixed; inset: 0; display: grid; place-items: center; background: #07080c; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); z-index: 5; }
-  @media (max-width: 900px) { #ai { width: 250px; } #log, #feed, .hide-s { display: none; } }
+  @media (max-width: 900px) { #ai { width: 250px; } #feed, .hide-s { display: none; } }
 </style>
 </head>
 <body>
@@ -53,21 +57,12 @@
 </div>
 
 <div class="card" id="ai">
-  <h1><span id="who">The model</span> is playing</h1>
+  <h1><span id="who">The controller</span> is on the controls</h1>
   <div id="lat">waiting for the first decision</div>
-  <div class="label">What the model sees, every decision</div>
+  <div class="label">What the model sees</div>
   <img id="seen" alt="The frame and map sent to the model">
-  <div class="label">Its motive</div>
-  <div id="motive"></div>
-  <div class="label">Its goal</div>
-  <div id="goal"></div>
-  <div class="label">Its intent, about every 1.5 s</div>
-  <div><span id="act"></span></div>
-  <div id="why"></div>
-  <div class="label">Gamepad, 60 times a second</div>
-  <div id="pad"></div>
-  <div class="label hide-s">Last intents</div>
-  <ul id="log"></ul>
+  <div class="label">Its plan, three levels</div>
+  <div id="graph"></div>
   <div class="label hide-s">What happened</div>
   <ul id="feed"></ul>
 </div>
