@@ -151,6 +151,22 @@ Same evening, on Jonas's words of 18:50, 19:02 and 19:05:
 - Controller prompt: the state line carries `turn_needed_deg` (signed, minus = left) and driver.SHOTS has 14 hand-picked
   lines for a route behind or hard to a side. Live probe 19:00: 5 of 5 "behind" lines answered stand + turn to the right
   side (before: full forward, the circling). Still loose: "hard right 85 deg" got MOVE 6 without a turn once.
+
+Obstacles and changing its mind (branch p-ai3; Jonas 19:16 "walk throuhg a building", 19:17 "crashed into a tree", 19:31
+"implement its vision better ... changing ones mind after 10 s"):
+- `ego.solids` = every collider the character can hit (buildings, trunks, palms, lamp posts, fences, hydrants, the fountain,
+  cars; benches and crates only in a car). The map draws them at true size in one bright colour; the line carries
+  `rays R m: ahead d, ahead-right d, ...` (8 named rays from the body's edge) and `blocked_ahead <thing>` when the last
+  input pushes forward at < 0.2 m/s over the ground (`v` is now measured, not the walk speed asked for). R = 5 m on foot,
+  1.5 s ahead in a car (5-30 m); the map's rings scale with it.
+- Route: the street entry must be walkable to in a straight line (before: the nearest street, through the block); a goal
+  under 30 m behind a block gets an A* way round its corner; otherwise A* (0.5 m grid, 1 m in a car) takes the first leg
+  round trunks, posts and parked cars. Waypoints are drawn and listed, never pressed.
+- `main.js` gives a step up after 10 s without its target getting 0.5 m nearer (step >= 10 s old, target > 3 m away):
+  the step fails, the planner re-plans, the HUD reads "changed mind: no progress 10 s".
+- Knock-out/rob steps with a gun in hand get "shoot: clear shot" (a punch needs 1.3 m); the planner prefers still, near targets.
+- `python3 test/wall_probe.py [n]` asks flash where the nearest solid is, from the controller's own line, and scores the
+  answer against the rays. 27 Nov: unnamed rays 7/10 exact, named 10/10. Browser scene `test/scenes/pai3.js` (`AI3=walk|drive|free`).
 - Scenes: `test/scenes/ai.js` (does the model move the character, 30 s), `test/scenes/share.js` (player over model,
   grenade refill), `test/scenes/mp.js` (two tabs).
 

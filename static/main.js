@@ -13,7 +13,7 @@ import { createGfx } from './gfx.js';
 import { createSound } from './sound.js';
 import { SLOTS } from './toys.js';
 
-const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, MAP = 320, TURN_GAIN = 0.5, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, GIVE_UP_S = 10, MAP = 320, TURN_GAIN = 0.5, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
 
 // ---- the shared city ----
@@ -189,6 +189,15 @@ function brain(now) {
     plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || (now - AI.lastPlan > PLAN_EVERY && !ego.closing)),
   };
   AI.event = AI.event || bigEvent();
+  /* Changing its mind (Jonas 19:31 "changing ones mind after 10 s or if not succeesing to walk somewhere"): 10 s without the
+     step's target getting nearer fails the step like a "failed" verdict, and the planner picks another way or another goal.
+     The step itself must be 10 s old too (a new step on the same target inherits the clock), and 3 m off: near it the
+     step is about doing, not walking. */
+  if (AI.plan && AI.stat[AI.active] && !AI.failed && ego.target && ego.noProgress >= GIVE_UP_S && now - AI.stepAt >= GIVE_UP_S * 1000 && ego.dist > 3) {
+    AI.stat[AI.active] = 'failed'; AI.failAt = now; AI.replans++; AI.lost++;
+    AI.failed = `${AI.plan.steps[AI.active]} (no progress toward ${ego.target.key} for ${GIVE_UP_S} s${ego.blocked ? `, blocked by a ${ego.blocked}` : ''})`;
+    AI.gaveUp = { at: now, text: `changed mind: no progress ${GIVE_UP_S} s` };
+  }
   if (due.control) control(now);
   if (!due.decide && !due.plan) return;
   const frame = frameJpeg(due.plan || ++AI.decides % CAM_EVERY === 0);
@@ -333,7 +342,7 @@ function graph(now) {
     <defs><marker id="ar" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#22e6ff"/></marker></defs>
     <text class="lv" x="0" y="14">L1 long</text><text class="lv" x="0" y="64">L2 steps</text><text class="lv" x="0" y="${y3 + 14}">L3 now</text>
     ${box(AI.plan ? 'on' : '', 66, 2, 246, 36, cut(AI.goal || 'waiting for a plan', 40), cut(AI.motive, 36))}
-    <text class="rep${hot ? ' flash' : ''}" x="312" y="50" text-anchor="end">${AI.replans ? `re-plans ${AI.replans}` : ''}</text>
+    <text class="rep${hot ? ' flash' : ''}" x="312" y="50" text-anchor="end">${AI.replans ? `re-plans ${AI.replans}${hot && AI.gaveUp?.at === AI.failAt ? ` · ${AI.gaveUp.text}` : ''}` : ''}</text>
     ${rows}
     <path class="loop${hot ? ' hot' : ''}" d="M66,${y3 + 16} H48 V20 H66" marker-end="url(#ar)"/>
     ${n ? `<path class="edge hang" d="M312,${ay} H326 V${y3 + 16} H312" marker-end="url(#ar)"/>` : ''}
