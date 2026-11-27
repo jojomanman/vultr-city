@@ -419,7 +419,7 @@ function frame(now) {
   const scale = !net.sim && sim.player.stunt?.slow ? 0.3 : 1;   // a ramp jump plays in slow motion in a private city; the shared world never slows
   if (net.sim) {
     tell(now); events.push(...net.events.splice(0));
-    for (acc += Math.abs(dt - DT) < 0.004 ? DT : dt; acc >= DT; acc -= DT) net.tick = sim.predict(pad);
+    for (acc += dt; acc >= DT; acc -= DT) net.tick = sim.predict(pad);   // on the wall clock, like the server: a tick a frame on a 52 Hz screen walked 13 % slow and was pulled forward in jerks (blend draws between ticks)
     sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - net.t1) / (net.t1 - net.t0))) : 1, dt, acc / DT);
   } else {
     acc += (Math.abs(dt - DT) < 0.004 ? DT : dt) * scale;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
