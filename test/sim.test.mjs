@@ -191,4 +191,15 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   P.body.setTranslation({ x: w.x + 3, y: 0.2, z: w.z }, true); run(sim, 0.1);
   check('a drawn gun at 3 m makes a person back off', w.state === 'back' || w.state === 'flee', w.state);
 }
+{ // the shared world: several players, each on their own pad
+  const sim = await createSim(RAPIER, { solo: false }); sim.mode = 'human';
+  const a = sim.join('a', 'Ann'), b = sim.join('b', 'Bo'), a0 = [a.x, a.z], b0 = [b.x, b.z];
+  check('joining twice with one id is one player', sim.join('a') === a && sim.players.length === 2);
+  a.pad.mz = 1; run(sim, 2);
+  check('each pad moves only its own player', Math.hypot(a.x - a0[0], a.z - a0[1]) > 2 && Math.hypot(b.x - b0[0], b.z - b0[1]) < 0.3, `a ${Math.hypot(a.x - a0[0], a.z - a0[1]).toFixed(1)} m, b ${Math.hypot(b.x - b0[0], b.z - b0[1]).toFixed(1)} m`);
+  const snap = JSON.parse(JSON.stringify(sim.snapshot()));
+  check('a snapshot is plain JSON with a row per player, person and car', snap.players.length === 2 && snap.players[0][1] === 'Ann' && snap.peds.length === sim.peds.length && snap.cars.length === sim.cars.length);
+  sim.leave('a'); run(sim, 0.5);
+  check('leaving removes the player and the world runs on', sim.players.length === 1 && sim.players[0] === b);
+}
 process.exit(failed ? 1 : 0);

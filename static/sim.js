@@ -839,7 +839,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const row = p => [r(p.x), r(p.y), r(p.z), r(p.h), p.state, r(p.v), Math.round(p.hp), p.weapon || '', p.strike ? p.strike.type : '', p.car ? p.car.id : ''];
     return { t: r(sim.time), players: sim.players.map(p => [p.id, p.name, r(p.aim), ...row(p)]), peds: sim.peds.map(row),
       cars: sim.cars.map(c => { const q = c.body.rotation(); return [r(c.x), r(c.y), r(c.z), r(q.x), r(q.y), r(q.z), r(q.w), r(c.speed), r(c.damage)]; }),
-      barrels: sim.barrels.map(b => b.gone ? 0 : [r(b.x), r(b.y), r(b.z)]), events: sim.events.filter(e => e.type !== 'steal') };
+      barrels: sim.barrels.map(b => b.gone ? 0 : [r(b.x), r(b.y), r(b.z)]) };   // events are per tick, a snapshot spans several: the server collects them
   };
   sim.describe = (P = sim.player) => {
     const c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });
