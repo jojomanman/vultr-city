@@ -21,6 +21,13 @@
   #tally { color: var(--dim); } #tally b { color: var(--ink); }
   #online:not(:empty) { font-weight: 600; margin-bottom: 4px; } #online:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #3ddc84; }
   #mini { display: block; width: 180px; height: 180px; margin-top: 8px; border-radius: 10px; }
+  #aim { position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; --c: rgba(255, 255, 255, .9); --gap: 5px; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, .8)); }
+  #aim::before, #aim i { content: ''; position: absolute; background: var(--c); border-radius: 1px; }
+  #aim::before { width: 3px; height: 3px; margin: -1.5px; border-radius: 50%; } #aim.fist::before { width: 2px; height: 2px; margin: -1px; }
+  #aim i { width: 2px; height: 6px; left: -1px; top: -3px; transition: transform .06s; } #aim.fist i { display: none; }
+  #aim i:nth-child(1) { transform: translateY(calc(-3px - var(--gap))); } #aim i:nth-child(2) { transform: translateY(calc(3px + var(--gap))); }
+  #aim i:nth-child(3) { transform: rotate(90deg) translateY(calc(-3px - var(--gap))); } #aim i:nth-child(4) { transform: rotate(90deg) translateY(calc(3px + var(--gap))); }
+  #aim.hit { --c: #ff3b3b; }
   #wheel { position: fixed; left: 50%; top: 50%; width: 340px; height: 340px; margin: -170px; border-radius: 50%; background: rgba(7, 8, 12, .55); backdrop-filter: blur(6px); pointer-events: none; }
   #wheel span { position: absolute; transform: translate(-50%, -50%); padding: 6px 10px; border-radius: 6px; color: var(--ink); white-space: nowrap; } #wheel span.on { background: var(--cyan); color: #07080c; } #wheel span.none { opacity: .35; }
   #stars { font-size: 20px; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.18); height: 24px; } #stars b { color: #ffd166; font-weight: 400; }
@@ -111,5 +118,6 @@
 
 <script type="module" src="main.js"></script>
 <div id="wheel" hidden></div>
+<div id="aim" hidden><i></i><i></i><i></i><i></i></div>
 </body>
 </html>

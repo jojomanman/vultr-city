@@ -402,6 +402,23 @@ function siren() {
   audio.gain.gain.setTargetAtTime(0.09 * Math.max(0, 1 - d / 140) ** 2, audio.ctx.currentTime, 0.2);
 }
 const ips = c => c.stamps.length / 10, ctlMs = c => med(c.lat);
+/* The crosshair sits where the shot line (sim.js ray: along P.aim, 1.3 m up) is 12 m out, so it shows the aim the game
+   uses even while the camera swings behind. It opens with walking speed, the shotgun's spread and each of your own shots,
+   flashes red when one of them hits a person; empty hands get a smaller dot. Hidden in a car, down, or in the wheel. */
+const aim = { el: $('aim'), x: 0, z: 0, kick: 0, red: 0 };
+function crosshair(dt, events) {
+  const P = sim.player, sp = dt > 0 ? Math.hypot(P.x - aim.x, P.z - aim.z) / dt : 0; aim.x = P.x; aim.z = P.z;
+  for (const e of events) if (e.type === 'shot' && e.by === P.id) { aim.kick = 6; if (e.hit) aim.red = 0.25; }
+  aim.kick = Math.max(0, aim.kick - dt * 24); aim.red = Math.max(0, aim.red - dt);
+  const at = sim.mode === 'human' && P.state !== 'driving' && !P.rag && P.hp > 0 && $('wheel').hidden
+    && gfx.screen(P.x + Math.sin(P.aim) * 12, P.y + 1.3, P.z + Math.cos(P.aim) * 12);
+  aim.el.hidden = !at;
+  if (!at) return;
+  aim.el.className = (P.weapon ? 'gun' : 'fist') + (aim.red ? ' hit' : '');
+  aim.el.style.transform = `translate(${at[0].toFixed(1)}px, ${at[1].toFixed(1)}px)`;
+  aim.el.style.setProperty('--gap', `${(5 + Math.min(8, sp * 1.4) + aim.kick + (P.weapon === 'shotgun' ? 5 : 0)).toFixed(1)}px`);
+}
+
 function hud() {
   const P = sim.player, s = sim.stats, now = performance.now(), c = AI.ctl;
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
@@ -451,7 +468,7 @@ function frame(now) {
     if (acc > DT * 4) acc = 0;
   }
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
-  gfx.render(dt * scale); sound.update(dt, gfx.camera);
+  gfx.render(dt * scale); sound.update(dt, gfx.camera); crosshair(dt, events);
   ego.track(sim.mode === 'ai' ? AI.intent.target : null);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
   if (now - hudAt > 120) { hudAt = now; hud(); }

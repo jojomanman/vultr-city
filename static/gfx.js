@@ -104,7 +104,7 @@ export async function createGfx(canvas, sim) {
   });
 
   let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false, kick = 0, lastSp = 0;
-  const size = new THREE.Vector2(), focus = new THREE.Vector3(sim.player.x, 1, sim.player.z), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  const size = new THREE.Vector2(), focus = new THREE.Vector3(sim.player.x, 1, sim.player.z), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3();
   // Fuel barrels and grenades in flight: a handful of plain meshes, kept beside the explosion that ends them.
   const barrelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), barrelMat = new THREE.MeshStandardMaterial({ color: 0xd2281e, roughness: 0.4, metalness: 0.65 });
   const barrels = sim.barrels.map(() => { const m = new THREE.Mesh(barrelGeo, barrelMat); m.castShadow = true; scene.add(m); return m; });
@@ -295,6 +295,8 @@ export async function createGfx(canvas, sim) {
     resize() { setQuality(name); },
     /* A fixed camera for stills (the screenshot runner uses it); photo() hands the camera back to the chase. */
     photo(pos, look, fov = 45) { photo = !!pos; if (photo) { camera.position.set(...pos); focus.set(...look); camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(focus); } },
+    /* Where a world point lands on the canvas in CSS pixels, or null behind the camera (the crosshair sits on the shot line). */
+    screen(x, y, z) { v3.set(x, y, z).project(camera); return v3.z < 1 ? [(v3.x + 1) / 2 * innerWidth, (1 - v3.y) / 2 * innerHeight] : null; },
     snap(ctx, w, h) { ctx.drawImage(canvas, 0, 0, w, h); },   // only valid right after render(): the buffer is not preserved
   };
 }

@@ -559,7 +559,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       reach = along; hit = null; b.fuse = 0; b.by = P;
     }
     reach = shootProps(P, sh, ch, reach);
-    sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach });
+    sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach, by: P.id, hit: +!!(hit && !hit.rag) });
     if (!hit || hit.rag) return;
     hit.hp -= P.cop && hit.isPlayer ? COP_ROUND : G.damage; hit.lastHit = sim.time;
     sim.crime(P, hit.cop ? (hit.hp <= 0 ? 'cop_ko' : 'cop_hit') : hit.hp <= 0 ? 'ko' : 'wound', hit.x, hit.z);
