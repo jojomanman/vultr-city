@@ -104,7 +104,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   run(sim, 24);
   check('knocked-out person gets up again', !foe.rag && foe.state !== 'down');
   const d = sim.describe();
-  check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot' && d.weapon === 'pistol' && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
+  check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot' && d.weapon === 'pistol' && d.reach === 22 && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
   Object.assign(sim.pad, idle());
   P.hp = 5; const tough = sim.peds.find(p => p.state === 'walk'); tough.body.setTranslation({ x: P.x + 1, y: 0.2, z: P.z }, true); sim.step(); tough.state = 'fight'; tough.t = 0; tough.hp = 100;
   until(sim, 20, () => sim.stats.knocked > 0);

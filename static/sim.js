@@ -615,7 +615,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     const by = (list, n) => list.map(o => ({ o, d: hyp(o.x - P.x, o.z - P.z) })).sort((p, q) => p.d - q.d).slice(0, n).map(e => e.o);
     return {
       t: Math.round(sim.time), cash: sim.cash, health: Math.round(Math.max(0, P.hp)), state: P.rag ? 'knocked down' : c ? 'driving' : 'on foot',
-      facing: compass(Math.sin((c || P).h), Math.cos((c || P).h)), weapon: P.weapon || 'fists', grenades: P.grenades,
+      facing: compass(Math.sin((c || P).h), Math.cos((c || P).h)), weapon: P.weapon || 'fists', reach: P.weapon ? GUNS[P.weapon].range : 1.3, grenades: P.grenades,
       open: Object.fromEntries(['N', 'E', 'S', 'W'].map(k => [k, Math.round(sight(c || P, COMPASS[k.toLowerCase()], c ? 0.2 : 1, 80))])),
       car: c ? { id: c.id, type: c.type, kmh: Math.round(c.speed * 3.6), damage: Math.round(c.damage * 100), stolen: !!c.stolen } : null,
       cars: by(sim.cars.filter(o => o !== c), 7).map(o => ({ id: o.id, type: o.type, color: o.color, ...rel(o), state: o.blown ? 'wrecked' : o.damage >= 1 ? 'on fire' : o.driver ? 'driving' : 'parked', value: Math.round(o.T.value * (1 - 0.7 * o.damage)) })),
