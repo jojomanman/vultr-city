@@ -401,6 +401,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('metres away (a respawn): there at once', apart() < 0.05, `${(apart() * 100).toFixed(1)} cm apart`);
   sim.knock(P, 3, 0, 0); go(2.5); const lying = apart(); go(6);
   check('knocked down it lies where the server has it, and walks on from there', lying < 0.05 && P.state === 'idle' && apart() < 0.05, `${(lying * 100).toFixed(1)} cm while down, ${P.state}, ${(apart() * 100).toFixed(1)} cm after`);
+  const car = sim.cars.find(c => !c.driver && c.kind === 'car' && c.damage < 0.5);
+  P.body.setTranslation({ x: car.x + Math.cos(car.h) * 2, y: car.y, z: car.z - Math.sin(car.h) * 2 }, true); go(0.5); jerk = 0;
+  let real = 0, at = [P.x, P.z]; const ride = secs => go(secs, () => { real = Math.max(real, Math.hypot(P.x - at[0], P.z - at[1])); at = [P.x, P.z]; });   // the server's own biggest step: the seat and the door are jumps there too
+  pad.enter = true; ride(0.2); pad.enter = false; ride(3); const sat = P.state; pad.throttle = 1; ride(2); pad.throttle = 0; pad.enter = true; ride(0.2); pad.enter = false; ride(4);
+  check('into a car, a drive and out again: no jump the server did not make, and the page and the server agree after', sat === 'driving' && P.state === 'idle' && jerk < real + 0.15 && apart() < 0.05, `${sat}, then ${P.state}, biggest step ${(jerk * 100).toFixed(0)} cm (the server's ${(real * 100).toFixed(0)} cm), ${(apart() * 100).toFixed(1)} cm apart`);
 }
 { // a knockout pays whoever did it, and nobody when nobody did (a traffic wreck that blows up beside you)
   const sim = await createSim(RAPIER, { solo: false }), P = sim.join('p1'), walkers = sim.peds.filter(p => p.state === 'walk'), a = walkers[0];
