@@ -647,7 +647,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     p.body.setTranslation({ x: p.x, y: groundH(p.x, p.z) + 0.03, z: p.z }, true);
     p.wallet = wallet(i); sim.peds.push(p);
   }
-  const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv', 'sedan', 'suv'];
+  const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv'];
   for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan']])
     makeCar(type, x, z, h, COLORS[Math.floor(rnd() * COLORS.length)]);
   types.forEach((type, i) => {
@@ -733,6 +733,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     return reach;
   }
   function propStep() {
+    const rags = [...sim.peds, sim.player].filter(o => o.rag);   // once per tick: glass checks it for every pane
     for (const p of sim.props) {
       if (p.gone) continue;
       for (const c of sim.cars) {
@@ -740,8 +741,8 @@ export async function createSim(R, { seed = 7 } = {}) {
         const [lx, lz] = local(c, p.x, p.z), r = REACH[p.kind];
         if (Math.abs(lx) < c.T.hx + r && Math.abs(lz) < c.T.hz + r) { ram(c, p); break; }
       }
-      if (p.kind === 'glass' && !p.gone) for (const o of [...sim.peds, sim.player]) {
-        if (!o.rag || hyp(o.x - p.x, o.z - p.z) > 1.3) continue;
+      if (p.kind === 'glass' && !p.gone) for (const o of rags) {
+        if (hyp(o.x - p.x, o.z - p.z) > 1.3) continue;
         const v = o.rag[0].linvel(); if (hyp(v.x, v.z) > 5) smash(p, v.x, v.z);
       }
       if (p.jet > 0) jet(p);
@@ -790,13 +791,14 @@ export async function createSim(R, { seed = 7 } = {}) {
     world.step();
     for (const c of sim.cars) readCar(c);
     if (P.car && P.state === 'driving') sim.stats.distance += Math.abs(P.car.speed) * DT;
+    const fast = sim.cars.filter(c => hyp(c.vx, c.vz) >= 3.2);   // only these can run anyone over
     for (const p of [...sim.peds, P]) {
       if (p.state === 'driving') { p.x = p.car.x; p.z = p.car.z; p.y = p.car.y; p.h = p.car.h; continue; }
       const t = (p.rag ? p.rag[0] : p.body).translation();
       p.x = t.x; p.z = t.z; p.y = p.rag ? t.y : t.y;
       if (p.rag || p.state === 'entering') continue;
-      for (const c of sim.cars) {   // run over: thrown the way the car was going
-        const sp = hyp(c.vx, c.vz); if (sp < 3.2) continue;
+      for (const c of fast) {   // run over: thrown the way the car was going
+        const sp = hyp(c.vx, c.vz);
         const [lx, lz] = local(c, p.x, p.z);
         if (Math.abs(lx) > c.T.hx + 0.3 || Math.abs(lz) > c.T.hz + 0.3) continue;
         p.hp -= (sp - 2) * 7; p.lastHit = sim.time;
