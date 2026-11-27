@@ -62,6 +62,13 @@ segments, lamp posts, hydrants (a 6 s water jet that pushes things); ramming a p
 realistic-proportion humans (Quaternius base characters + animation library, see `ASSETS.md`), clothes painted in the
 shader, guns are plain boxes.
 
+Graphics (round 6, branch p-graphics): buildings have cornices, parapets, a ledge over the shops and used roofs (stair
+house, AC units, water tanks); facades carry rain streaks, street-level soot and window mullions; shop and lit windows
+are interior-mapped (the view ray continues into a box room with ceiling, walls, shelves and furniture, so it shifts with
+the camera); tree crowns are leaf cards with sphere normals; the asphalt has oil down the lanes, sealed cracks and
+manholes; the beach has wind ripples and a wet band at the waterline. Phones (coarse pointer) start on `medium`, or
+`low` with 4 GB or less, and the fps check steps down from there. Before/after: `shots/r6-gfx-*.jpg`.
+
 What explodes: a grenade (2.2 s fuse, lands about 13 m ahead), a red fuel barrel that is shot, rammed or caught in a
 blast, and any car damaged to 100 % (burns 4 s first). A blast throws people and cars and sets off barrels in reach.
 
