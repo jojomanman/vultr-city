@@ -64,13 +64,19 @@ within 5 s) gives the old private city stepped in the browser, where the model p
   everything, `sim.blend(f)` draws one snapshot interval (33 ms) in the past between them (runs on ahead up to one interval when a snapshot is
   late). You wear the red jacket, the others the colour of their slot. Anything new the page should see of the world
   must go through `sim.snapshot`/`sim.apply` (or an event), or it exists only on the server.
-- Wire 8 (`WIRE` in sim.js, sent in every roster; a page built for another number reloads itself, at most once per 30 s):
+- Wire 10 (`WIRE` in sim.js, sent in every roster; a page built for another number reloads itself, at most once per 30 s):
   people carry weapon and strike in one byte and the pelvis position while down; players the toy kit (`toys.writePlayer`);
   after the bombs come the toys (`toys.write`), the police rows (`sim.policeWire`) and the ragdolls: a count, then per
   falling person who (player slot, or 64 + ped index) and 11 quaternions as int8. The page lays the 11 bones on them
   (`lying()` in sim.js, `follow()` in actors.js). Change the layout = bump `WIRE`.
-- Not mirrored yet: flying debris, pushed crates, pickups, cash and health of OTHER players. No client-side prediction yet:
-  your own character is drawn from the server's snapshots like everyone else.
+- Not mirrored yet: flying debris, pushed crates, pickups, cash and health of OTHER players.
+- Your own character on foot is predicted (round 9): `sim.predict(pad)` walks it one 60 Hz tick on the page's wall clock
+  (playerPad's walk, pushed out of `walls`, cars, lying bikes and dogs), each pad upload carries `n` = the page's tick
+  count, the server counts on from it (`P.tick`, last field of the player record) and `settle()` pays the difference to
+  the page's own tick `n` back at 12 % per snapshot (all at once past 3 m). `blend(f, dt, part)` draws it between its
+  last two ticks. Not predicted: the aim (bullets leave from the server's), driving, anything but standing and walking.
+  Measured on crib-pc against live with `test/scenes/lag.js`: key to motion 58 ms median before, 16 ms after (one
+  frame); letting go to standing 100 ms before, 34 ms after.
 - Police (`static/police.js`, p-wanted) softened for event visitors (George 27 Nov): a police round takes `COP_ROUND` = 13
   off a player (was 34; one probe: 21.5 s from first hit to down at 2 stars), and rounds hit a driver or a car only on
   the round's own line. Since that merge bullets hit other players too (`ray()` runs over `everyone()`).
@@ -206,7 +212,7 @@ Obstacles and changing its mind (branch p-ai3; Jonas 19:16 "walk throuhg a build
 - `python3 test/wall_probe.py [n]` asks flash where the nearest solid is, from the controller's own line, and scores the
   answer against the rays. 27 Nov: unnamed rays 7/10 exact, named 10/10. Browser scene `test/scenes/pai3.js` (`AI3=walk|drive|free`).
 - Scenes: `test/scenes/ai.js` (does the model move the character, 30 s), `test/scenes/share.js` (player over model,
-  grenade refill), `test/scenes/mp.js` (two tabs).
+  grenade refill), `test/scenes/mp.js` (two tabs), `test/scenes/lag.js` (input-to-motion latency of your own character).
 
 The map (round 4): a park (west) and a plaza with a fountain (east) instead of two building blocks, alleys and lots in
 the long strips. Things that break: shopfront and bus-stop glass, crates (drop cash, a grenade or a medkit), fence
