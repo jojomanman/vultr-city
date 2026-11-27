@@ -42,8 +42,16 @@ within 5 s) gives the old private city stepped in the browser, where the model p
   everything, `sim.blend(f)` draws one snapshot interval (33 ms) in the past between them (runs on ahead up to one interval when a snapshot is
   late). You wear the red jacket, the others the colour of their slot. Anything new the page should see of the world
   must go through `sim.snapshot`/`sim.apply` (or an event), or it exists only on the server.
-- Not mirrored yet: ragdoll limbs (a downed body plays the death clip where the server's torso lies; see Ragdoll below), flying debris,
-  pushed crates, pickups, per-player stats (cash, health and grenades are).
+- Wire 8 (`WIRE` in sim.js, sent in every roster; a page built for another number reloads itself, at most once per 30 s):
+  people carry weapon and strike in one byte and the pelvis position while down; players the toy kit (`toys.writePlayer`);
+  after the bombs come the toys (`toys.write`), the police rows (`sim.policeWire`) and the ragdolls: a count, then per
+  falling person who (player slot, or 64 + ped index) and 11 quaternions as int8. The page lays the 11 bones on them
+  (`lying()` in sim.js, `follow()` in actors.js). Change the layout = bump `WIRE`.
+- Not mirrored yet: flying debris, pushed crates, pickups, cash and health of OTHER players. No client-side prediction yet:
+  your own character is drawn from the server's snapshots like everyone else.
+- Police (`static/police.js`, p-wanted) softened for event visitors (George 27 Nov): a police round takes `COP_ROUND` = 13
+  off a player (was 34; one probe: 21.5 s from first hit to down at 2 stars), and rounds hit a driver or a car only on
+  the round's own line. Since that merge bullets hit other players too (`ray()` runs over `everyone()`).
 - Tests: `test/sim.test.mjs` (snapshot/apply/blend round trip), `test/mp_test.py [players] [seconds] [ws url]`.
   Needs `websockets` (requirements.txt) and node on the host; the unit has `MemoryMax=800M` (python + node).
 
@@ -82,8 +90,21 @@ People (branch p-world, 27 Nov 18:55; Jonas 18:19 "goofy that all the AI npcs al
 State 27 Nov 18:15 (round 5, live = master ca6d030):
 - Live: gun held in the hand, 37 people with roles and reactions, touch controls (left stick, right-half look, buttons;
   `test/scenes/touch.js` walks 12 m and holds Punch with real touches at 844x390), one tick per 60 Hz frame.
-- Jev no longer runs on Jonas's PC (his word 17:51; tunnels and llama-server stopped). The page's controller is the
-  Vultr flash fallback with the round-4 JSON inputs, HUD "<model> (Jev offline)". The Jev paragraph below is history.
+- Controller rationing (George 27 Nov, `/api/control` in app.py): Vultr answers 429 in bursts, so the pages where the
+  model plays share `VULTR_CTL_HZ` = 8 controller calls/s (a token bucket per session, 8 / pages, never under 1/s; a
+  page counts for 3 s after its last call). Over its share, or when Vultr refuses, a call goes to the Jev CPU server
+  (`CITY_JEV_URL` = http://70.34.195.221:8080, set in demos/deploy.sh, reachable only from the demos VM; warmed at
+  startup, 2 calls at a time, about 1.4 answers/s, 30 s off after a failure); else the reply has no inputs and the pad
+  stays as it is (there is no local controller). The reply carries `rate` and `pages`; the page paces itself to `rate`
+  and shows "controls x/s of this page's y/s share (n playing)" plus the model on the controls. Jev gets the bare state
+  line and examples: with p-ai2's options the prompt is 6047 tokens and its slots hold 4096.
+- Round 7 (27 Nov 19:12-20:05): merged p-ragdoll, p-vehicles, p-toys, p-wanted, p-ai2. Step cost on the VM 2.34 ms (the
+  slow step seen before was the VPS CPU cap). Test server on the VM: unpack `git archive HEAD` somewhere and
+  `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
+  (the env file's own port wins over `-E`). Two-tab ragdoll scene: `test/scenes/mp7.js`.
+  TODO: p-world2 (5 conflicts: index.html, main.js, sim.js x7, world.js, sim.test; then re-place the toys' and vehicles'
+  fixed coordinates and fix the car-entry check), p-world3 on top (move the trigger release out of the comment in
+  'burning car explodes'), p-ai3, client-side prediction.
 - Load, sim only (`node server/world.mjs load 50` on the VM, 4 cores, before the binary wire): tick p50 4.3 ms, p99
   9.3 ms of 16.7 ms, 161 MB.
 - Controller on Vultr with 5 analog bars (r5-bars, merged with p-ai). Measured 18:09 with deepseek-v4.1-flash: one call
@@ -106,8 +127,8 @@ no nearer. Sticking to tasks: a decide without a target keeps the last one; a st
 given up. The re-plan every 60 s waits while the target is getting nearer.
 The controller (`api/control`, no image) gets one r5-bars state line built by `ego.line` (free metres, speed, turn rate,
 flag, the next waypoint's side, distance and closing, what the plan wants and whether it can be done now) and answers six
-characters: five bars + an action letter (`driver.CONTROL_SYSTEM`/`SHOTS`/`read_inputs`). Jev on `CITY_JEV_URL` when set,
-else the flash model. The browser sends one every 1/6 s with up to 4 in flight (`CTL_HZ`, `FLASH_LANES`), drops answers
+characters: five bars + an action letter (`driver.CONTROL_SYSTEM`/`SHOTS`/`read_inputs`). The flash model within the page's share, Jev on `CITY_JEV_URL`
+beyond it (Controller rationing above). The browser sends one every 1/6 s with up to 4 in flight (`CTL_HZ`, `FLASH_LANES`), drops answers
 older than the one on the pad and `press()` reads the bars in the character's frame: MOVE along the aim (7 walks, 9 runs),
 STRAFE across it, TURN at half the pad's rate (9 = 100 deg/s; at full rate each 0.6 s old answer overshot by 100+ deg).
 The HUD shows decisions/s, latency, the six characters as bars, steps done/failed, stuck seconds and loops; the corner
