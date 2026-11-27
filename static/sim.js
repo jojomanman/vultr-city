@@ -125,7 +125,7 @@ function lane(a, b) {
   return { a, b, dx, dz, len: L - 2 * m, s: { x: A[0] + dx * m + ox, z: A[1] + dz * m + oz }, e: { x: B[0] - dx * m + ox, z: B[1] - dz * m + oz } };
 }
 
-export const WIRE = 7;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
+export const WIRE = 8;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
 export async function createSim(R, { seed = 7, solo = true } = {}) {
   const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
