@@ -27,6 +27,7 @@ const squeeze1 = (v, grid) => {
 };
 export const sqx = x => squeeze1(x, GRID_X), sqz = z => squeeze1(z, GRID_Z), sq = (x, z) => [sqx(x), sqz(z)];
 export const RAIL_Z = sqz(61.8), EDGE_X = sqx(96);
+export const DANCE = { x: -43, z: -2, r: 4 };   // the park's dance floor (Jonas 22:13): anyone standing on it dances, drawn by world.js + actors.js
 export const NODES = [[-84, -48], [0, -48], [84, -48], [-84, 48], [0, 48], [84, 48]].map(([x, z]) => sq(x, z));
 export const EDGES = [[0, 1], [1, 2], [3, 4], [4, 5], [0, 3], [1, 4], [2, 5]];
 const ADJ = NODES.map((_, i) => EDGES.filter(e => e.includes(i)).map(e => (e[0] === i ? e[1] : e[0])));
@@ -167,6 +168,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
     box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
     box((PIER.x0 - EDGE_X) / 2, CURB + 0.55, RAIL_Z, (PIER.x0 + EDGE_X) / 2, 0.55, 0.08); box((PIER.x1 + EDGE_X) / 2, CURB + 0.55, RAIL_Z, (EDGE_X - PIER.x1) / 2, 0.55, 0.08);   // the rail opens onto the pier
+    /* The map ends at EDGE_X and the north lots, but the heightfield runs on bare for 30 m: players walked out there and
+       fell through its edge. Invisible walls close all four sides; the sea stays open up to the heightfield's end. */
+    const H = 30, N = sqz(-59) - 0.5;
+    box(-EDGE_X - 0.5, H, 0, 0.5, H, 80); box(EDGE_X + 0.5, H, 0, 0.5, H, 80); box(0, H, N, EDGE_X + 1, H, 0.5); box(0, H, 79.5, EDGE_X + 1, H, 0.5);
     box((PIER.x0 + PIER.x1) / 2, PIER.top - 0.2, (RAIL_Z + PIER.z1) / 2, (PIER.x1 - PIER.x0) / 2, 0.2, (PIER.z1 - RAIL_Z) / 2);
   }
   const blocked = (x, z, pad = 0.5) => map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad) || Math.abs(x) > EDGE_X - 1 || z < sqz(-59) || z > RAIL_Z - 0.4;
@@ -877,10 +882,13 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* A player off the heightfield or sunk under it (seen live: one fell forever outside the map) is put back by the
      fountain after 2 s, out of any ragdoll. */
   function rescue(P) {
-    const t = P.rag ? P.rag[0].translation() : P, out = Math.abs(t.x) > 103 || Math.abs(t.z) > 79 || t.y < groundH(t.x, t.z) - 2.5;
-    P.lost = out && P.state !== 'driving' ? (P.lost || 0) + DT : 0;
+    const c = P.state === 'driving' && P.car, t = c || (P.rag ? P.rag[0].translation() : P);
+    const out = Math.abs(t.x) > EDGE_X + 2 || t.z < sqz(-59) - 2 || t.z > 79 || t.y < groundH(t.x, t.z) - 2.5;
+    P.lost = out ? (P.lost || 0) + DT : 0;
     if (P.lost < 2) return;
-    P.lost = 0; if (P.rag) unrag(P); P.state = 'idle'; P.t = 0;
+    P.lost = 0;
+    if (c) { place(c, map.fountain.x, sqz(NODES[0][1]), Math.PI / 2); sim.events.push({ type: 'respawn' }); return; }   // the heli flew over a wall, a car fell through: back on the north avenue, still driving
+    if (P.rag) unrag(P); P.state = 'idle'; P.t = 0;
     const x = map.fountain.x + 6, z = map.fountain.z;
     P.body.setTranslation({ x, y: groundH(x, z) + 0.05, z }, true); P.body.setLinvel({ x: 0, y: 0, z: 0 }, true); P.x = x; P.z = z;
     sim.events.push({ type: 'respawn' });
