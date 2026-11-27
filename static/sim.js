@@ -479,7 +479,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         p.v = pace; break;
       }
       case 'sit': {   // walk to the seat, then sit facing out until the time is up
-        const b = p.bench, d = move(p, b.x + Math.sin(b.h) * 0.3, b.z + Math.cos(b.h) * 0.3, 1.3);
+        const b = p.bench, fx = Math.sin(b.h), fz = Math.cos(b.h), rx = p.x - b.x, rz = p.z - b.z, side = rx * fz - rz * fx;
+        const behind = rx * fx + rz * fz < 0.15 && Math.abs(side) < 1.4, k = Math.sign(side) || 1;   // people pass through a bench: walk round its end
+        const d = behind ? 1 + move(p, b.x + fz * k * 1.5 + fx * 0.6, b.z - fx * k * 1.5 + fz * 0.6, 1.3) : move(p, b.x + fx * 0.3, b.z + fz * 0.3, 1.3);
         if (armed) { p.state = 'back'; p.t = 0; break; }
         if (b.gone) { leave(p, 30); break; }
         if (d > 0.25) { p.v = 1.3; break; }
