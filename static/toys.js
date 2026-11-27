@@ -5,26 +5,29 @@
 export const SLOTS = ['fists', 'pistol', 'shotgun', 'smg', 'rifle', 'rocket', 'grenade', 'sticky'];   // the weapon wheel, keys 1-8
 // Steel kickers: start = the low edge on the ground, h = heading up the slope, len along it, w across, a = pitch in degrees.
 // On road shoulders outside the traffic lanes, one in the plaza (westward, over the fountain), one in the park.
-export const RAMPS = [
+// Like everything placed by hand, these are authored on the round-4 grid; createToys squeezes them with sim.js's sq().
+const RAMPS = [
   { x: 58, z: 0, h: -Math.PI / 2, len: 6, w: 3.2, a: 11 },   // lands short of the noodle bar kiosk at 70 km/h
   { x: -24, z: 17, h: -Math.PI / 2, len: 6, w: 3, a: 14 },
   { x: 55, z: -52.6, h: -Math.PI / 2, len: 7, w: 2.6, a: 15 },
   { x: 4.6, z: 2, h: 0, len: 7, w: 2.6, a: 15 },
   { x: -30, z: 52.6, h: Math.PI / 2, len: 8, w: 2.8, a: 20 },
   { x: -79.4, z: -20, h: 0, len: 7, w: 2.6, a: 15 },
-].map(r => {
-  const a = r.a * Math.PI / 180, sh = Math.sin(r.h), ch = Math.cos(r.h), c = r.len / 2 * Math.cos(a);
-  return { ...r, rad: a, cx: r.x + sh * c, cz: r.z + ch * c, topX: r.x + sh * 2 * c, topZ: r.z + ch * 2 * c, rise: r.len * Math.sin(a) };
-});
-export const PADS = [{ x: -42, z: 0, r: 1.6 }, { x: 30, z: -22, r: 1.6 }, { x: 79.4, z: -30, r: 2.4 }, { x: -79.4, z: 40, r: 1.8 }];   // launch pads: people and cars alike
-export const STANDS = [['shotgun', -79.4, 24], ['smg', -38, 22], ['rocket', 42, 12], ['sticky', -56, -25], ['shotgun', 50, -14], ['smg', 79.4, 30], ['rocket', 4.6, -30], ['sticky', 30, 30]]
-  .map(([kind, x, z], i) => ({ id: 'stand' + (i + 1), kind, x, z, back: 0 }));
+];
+const PADS = [{ x: -42, z: 0, r: 1.6 }, { x: 30, z: -22, r: 1.6 }, { x: 79.4, z: -30, r: 2.4 }, { x: -79.4, z: 40, r: 1.8 }];   // launch pads: people and cars alike
+const STANDS = [['shotgun', -79.4, 24], ['smg', -38, 22], ['rocket', 42, 12], ['sticky', -56, -25], ['shotgun', 50, -14], ['smg', 79.4, 30], ['rocket', 4.6, -30], ['sticky', 30, 30]];
 const STICKIES = 4, STAND_BACK = 25, ROCKET_V = 38, BOOST = { every: 3.5, secs: 1.2, accel: 16 };
 
 export function createToys(sim, R, k) {
-  const { world, rnd, DT, explode, knock, blocked, groundH, local, say, hyp, everyone, provoke, GUNS } = k;
-  sim.rockets = []; sim.stickies = []; sim.stands = STANDS.map(s => ({ ...s }));
-  for (const r of RAMPS) {   // one tilted box: yaw by the heading, then pitch the far end up; its top face starts at the ground
+  const { world, rnd, DT, explode, knock, blocked, groundH, sq, local, say, hyp, everyone, provoke, GUNS } = k;
+  sim.rockets = []; sim.stickies = [];
+  sim.stands = STANDS.map(([kind, x, z], i) => { [x, z] = sq(x, z); return { id: 'stand' + (i + 1), kind, x, z, back: 0 }; });
+  sim.pads = PADS.map(p => { const [x, z] = sq(p.x, p.z); return { ...p, x, z }; });
+  sim.ramps = RAMPS.map(r => {
+    const [x, z] = sq(r.x, r.z), a = r.a * Math.PI / 180, sh = Math.sin(r.h), ch = Math.cos(r.h), c = r.len / 2 * Math.cos(a);
+    return { ...r, x, z, rad: a, cx: x + sh * c, cz: z + ch * c, topX: x + sh * 2 * c, topZ: z + ch * 2 * c, rise: r.len * Math.sin(a) };
+  });
+  for (const r of sim.ramps) {   // one tilted box: yaw by the heading, then pitch the far end up; its top face starts at the ground
     const sy = Math.sin(r.h / 2), cy = Math.cos(r.h / 2), sp = Math.sin(-r.rad / 2), cp = Math.cos(r.rad / 2);
     const q = { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp };
     world.createCollider(R.ColliderDesc.cuboid(r.w / 2, 0.15, r.len / 2).setTranslation(r.cx, groundH(r.x, r.z) + r.rise / 2 - 0.15 * Math.cos(r.rad), r.cz)
@@ -100,7 +103,7 @@ export function createToys(sim, R, k) {
     }
   }
   function padStep() {   // a launch pad throws whoever stands on it 10 m up: people fly as ragdolls, cars keep their speed
-    for (const pd of PADS) {
+    for (const pd of sim.pads) {
       for (const p of everyone()) {
         if (p.rag || p.state === 'driving' || sim.time - (p.padT ?? -9) < 1 || hyp(p.x - pd.x, p.z - pd.z) > pd.r || p.y - groundH(p.x, p.z) > 0.3) continue;
         p.padT = sim.time; knock(p, (rnd() - 0.5) * 3, 14, (rnd() - 0.5) * 3);
@@ -124,7 +127,7 @@ export function createToys(sim, R, k) {
     if (!c) { P.stunt = null; return; }
     const off = wheels(c) === 0 && c.y - groundH(c.x, c.z) > c.T.clear + c.T.hy + 0.35;
     if (off && !P.stunt) {
-      const ramp = RAMPS.some(r => hyp(c.x - r.topX, c.z - r.topZ) < 4) || sim.time - (c.launched ?? -9) < 1;
+      const ramp = sim.ramps.some(r => hyp(c.x - r.topX, c.z - r.topZ) < 4) || sim.time - (c.launched ?? -9) < 1;
       P.stunt = { t: 0, x: c.x, z: c.z, ramp, turn: 0, slow: false };
     }
     if (!P.stunt) return;

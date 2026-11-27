@@ -60,6 +60,7 @@ function heard(buf) {
 /* An event from the server made whole again: its car, and what a smash did to the thing it broke. */
 function happened(e) {
   if ('car' in e) e.car = sim.cars[e.car];
+  if (e.type === 'siren') e.car.siren = e.on;
   const p = e.type === 'smash' && sim.props.find(p => p.kind === e.kind && !p.gone && Math.hypot(p.x - e.x, p.z - e.z) < 0.1);
   if (p && p.kind === 'hydrant') p.jet = 6; else if (p) { p.gone = true; if (p.lamp) p.lamp.dead = true; }
   return e;
@@ -80,7 +81,7 @@ const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, stepAt: 0, done: 0, lost: 0, decides: 0, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
   pad: idle(), ctl: { n: 0, applied: 0, at: -1e9, flying: 0, lanes: 1, rate: CTL_HZ, pages: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
-window.CITY = { sim, gfx, AI, net, ego };   // the browser test on crib-pc reads state through this
+window.CITY = { sim, gfx, sound, AI, net, ego };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the heading-up ego map (ego.js), and on every CAM_EVERY-th call the chase camera under it ----
 const view = document.createElement('canvas'), vctx = view.getContext('2d'), mini = $('mini').getContext('2d');
@@ -203,6 +204,7 @@ addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
   if (e.code === 'Tab' && !wheel.open) { wheel.open = true; wheel.x = wheel.y = 0; drawWheel(); }
+  if (e.code === 'KeyM') setMuted(!sound.muted);
 });
 addEventListener('keyup', e => {
   keys.delete(e.code);
@@ -300,6 +302,10 @@ $('mode').onclick = () => {
   $('keys').style.display = sim.mode === 'human' ? 'block' : 'none'; $('ai').style.opacity = sim.mode === 'human' ? 0.45 : 1;
 };
 $('quality').onchange = e => { gfx.setQuality(e.target.value); autoQ = false; };
+const setMuted = m => { sound.muted = m; $('mute').textContent = m ? 'Sound off' : 'Sound on'; };
+setMuted(sound.muted); $('volume').value = sound.volume;
+$('mute').onclick = () => setMuted(!sound.muted);
+$('volume').oninput = e => { sound.volume = +e.target.value; if (sound.muted) setMuted(false); };
 $('model').onchange = e => { AI.model = e.target.value; AI.lat = []; AI.ttft = []; };
 addEventListener('resize', () => gfx.resize());
 fetch('api/models').then(r => r.json()).then(j => { $('model').innerHTML = j.models.map(m => `<option${m === j.default ? ' selected' : ''}>${m}</option>`).join(''); AI.model = AI.model || j.default; }).catch(() => {});
@@ -409,7 +415,7 @@ function frame(now) {
     if (acc > DT * 4) acc = 0;
   }
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
-  gfx.render(dt * scale); sound();
+  gfx.render(dt * scale); sound.update(dt, gfx.camera);
   ego.track(sim.mode === 'ai' ? AI.intent.target : null);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
   if (now - hudAt > 120) { hudAt = now; hud(); }

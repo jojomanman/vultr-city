@@ -2,7 +2,6 @@
    exhaust. Own file for the same reason as toys.js (parallel branches on gfx.js); gfx.js makes it and calls update each
    frame with its two particle pools. Reads sim state only. */
 import * as THREE from 'three';
-import { RAMPS, PADS } from './toys.js';
 
 function hazard() {   // diamond-plate grey with yellow and black chevrons on the lip, the way a stunt kicker is painted
   const c = document.createElement('canvas'); c.width = 128; c.height = 512;
@@ -18,14 +17,14 @@ const STAND_SIZE = { shotgun: [0.9, 0.12, 0.14], smg: [0.5, 0.16, 0.12], rocket:
 
 export function toyViews(scene, sim, sparks, smoke) {
   const steel = new THREE.MeshStandardMaterial({ map: hazard(), roughness: 0.55, metalness: 0.8 });
-  for (const r of RAMPS) {
+  for (const r of sim.ramps) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.3, r.len), steel);
     m.position.set(r.cx, r.rise / 2 - 0.15 * Math.cos(r.rad), r.cz);
     m.quaternion.setFromEuler(new THREE.Euler(-r.rad, r.h, 0, 'YXZ'));
     m.castShadow = m.receiveShadow = true; scene.add(m);
   }
   const rubber = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.95 }), rim = new THREE.MeshStandardMaterial({ color: 0x223, emissive: 0x29b6ff, emissiveIntensity: 2.2 });
-  for (const p of PADS) {
+  for (const p of sim.pads) {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, 0.12, 32), rubber), ring = new THREE.Mesh(new THREE.TorusGeometry(p.r, 0.06, 8, 48), rim);
     disc.position.set(p.x, 0.2, p.z); ring.position.set(p.x, 0.27, p.z); ring.rotation.x = Math.PI / 2; disc.receiveShadow = true;
     scene.add(disc, ring);

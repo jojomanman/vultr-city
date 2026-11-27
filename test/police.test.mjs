@@ -1,6 +1,6 @@
 // The wanted system and the police without a browser: nice -n 15 node test/police.test.mjs. One line per check; exit 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
-import { createSim } from '../static/sim.js';
+import { createSim, PLACES, sqx, sqz } from '../static/sim.js';
 import { STARS } from '../static/police.js';
 
 await RAPIER.init();
@@ -31,7 +31,7 @@ const onDuty = sim => sim.cops.filter(p => p.state !== 'off');
   P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true); sim.step(); sim.pad.enter = true; sim.step(); sim.pad.enter = false; run(sim, 1.5);
   sim.report(P, 'cop_ko'); sim.report(P, 'explosion');
   check('heat 104 = 3 stars', P.wanted.stars === 3, `heat ${P.wanted.heat} stars ${P.wanted.stars}`);
-  c.body.setTranslation({ x: -84, y: c.y, z: -40 }, true); c.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);   // north-south avenue, facing south
+  c.body.setTranslation({ x: sqx(-84), y: c.y, z: sqz(-40) }, true); c.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);   // north-south avenue, facing south
   sim.pad.throttle = 1; run(sim, 2.5);
   const cars = sim.cars.filter(o => o.police && !o.off);
   check('3 stars: 2 patrol cars + a roadblock car out', cars.length === 3 && cars.filter(o => o.blockOf).length === 1, cars.map(o => o.id + (o.blockOf ? '(block)' : '')).join(' '));
@@ -48,7 +48,7 @@ const onDuty = sim => sim.cops.filter(p => p.state !== 'off');
 { // escape: out of sight the cooldown runs out and the stars go; the units go back to the pool
   const sim = await createSim(RAPIER), P = sim.player;
   sim.report(P, 'wound');
-  P.body.setTranslation({ x: 84, y: 0.1, z: 40 }, true);   // far from the search centre, behind buildings
+  P.body.setTranslation({ x: sqx(84), y: 0.1, z: sqz(40) }, true);   // far from the search centre, behind buildings
   sim.step(); const w = P.wanted;
   let t = run(sim, 25, () => !!w.stars);
   check('unseen outside the circle: stars gone', !w.stars, `after ${t.toFixed(1)} s, seen ${w.seen}`);
@@ -56,7 +56,7 @@ const onDuty = sim => sim.cops.filter(p => p.state !== 'off');
   check('units return to the pool', onDuty(sim).length === 0, `after ${t.toFixed(1)} s`);
 }
 { // the paint shop: a respray of an unwatched car clears the stars; knocked out while wanted = busted
-  const sim = await createSim(RAPIER), P = sim.player, c = sim.cars[4], ps = sim.map && { x: 84, z: 25 };
+  const sim = await createSim(RAPIER), P = sim.player, c = sim.cars[4], [x, z] = PLACES.find(p => p.name === 'paint_shop').road, ps = { x, z };
   P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true); sim.step(); sim.pad.enter = true; sim.step(); sim.pad.enter = false; run(sim, 1.5);
   sim.report(P, 'ko'); sim.report(P, 'carjack');
   const color = c.color; c.body.setTranslation({ x: ps.x, y: c.y, z: ps.z }, true); c.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
