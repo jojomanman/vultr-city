@@ -66,9 +66,18 @@ export function buildMap(seed = 7) {
         h: Math.round(tower ? hMax + rnd() * 26 : hMin + rnd() * (hMax - hMin)), seed: Math.floor(rnd() * 1e6) });
     }
   };
-  for (const s of [-1, 1]) fill(split(s < 0 ? -72.5 : 11.5, s < 0 ? -11.5 : 72.5, 2), split(-36.5, 36.5, 3), 14, 44);
+  /* Roomy on purpose (Jonas 27 Nov: "less constricted between the buildings"): the west block is a park, the east block a
+     plaza ringed by two corner buildings and the noodle bar, and the long strips have gaps for alleys and lots. */
+  fill(split(11.5, 72.5, 2), split(-36.5, 36.5, 3), 14, 44);
   fill(split(-117.5, 117.5, 9), [-81.5, -59.5], 18, 52);
   for (const s of [-1, 1]) fill(s < 0 ? [-117.5, -95.5] : [95.5, 117.5], split(-59.5, 84, 6), 18, 56);
+  const keep = b => PLACES.some(p => Math.abs(p.x - b.x) < b.w / 2 + 4 && Math.abs(p.z - b.z) < b.d / 2 + 4);
+  const drop = [[11, 40, -37, -12], [11, 40, 12, 37], [40, 73, -12, 12], [-118, -95, -12, 4], [95, 118, 36, 85], [-60, -10, -82, -59], [38, 72, -82, -59]];   // park edge, plaza, alleys, lots
+  const thin = buildings.filter(b => keep(b) || !drop.some(([x0, x1, z0, z1]) => b.x > x0 && b.x < x1 && b.z > z0 && b.z < z1));
+  buildings.length = 0; buildings.push(...thin);
+  for (const b of buildings) if (keep(b) && b.x > 10 && b.x < 40 && b.z > -12 && b.z < 12) { b.w = 14; b.x = 18.5; }   // noodle bar: a kiosk on the plaza edge
+  const park = { x0: -72, x1: -12, z0: -36, z1: 36 }, plaza = { x0: 12, x1: 72, z0: -36, z1: 36 }, trees = [];
+  for (let i = 0; i < 26; i++) trees.push({ x: park.x0 + 4 + rnd() * (park.x1 - park.x0 - 8), z: park.z0 + 4 + rnd() * (park.z1 - park.z0 - 8), h: rnd() * 6.28, s: 0.8 + rnd() * 0.7 });
   for (const [a, b] of EDGES) {
     const A = NODES[a], B = NODES[b], horiz = A[1] === B[1], len = horiz ? B[0] - A[0] : B[1] - A[1];
     for (let s = 20; s < len - 10; s += 22) for (const side of [-1, 1]) {
@@ -78,7 +87,7 @@ export function buildMap(seed = 7) {
     }
   }
   for (let x = -88; x <= 88; x += 16) palms.push({ x: x + (rnd() - 0.5) * 3, z: 60.4, h: rnd() * 6.28 });
-  return { buildings, lamps, palms };
+  return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x + 42) > 3 || Math.abs(t.z) > 3), park, plaza, fountain: { x: 42, z: 0, r: 3 } };
 }
 
 /* Right-hand traffic: the lane from node a to node b runs LANE to the right of the centre line, between the two stop lines. */
@@ -106,6 +115,8 @@ export async function createSim(R, { seed = 7 } = {}) {
     for (const b of map.buildings) box(b.x, b.h / 2, b.z, b.w / 2, b.h / 2, b.d / 2);
     for (const l of map.lamps) box(l.x, 2.5, l.z, 0.11, 2.5, 0.11);
     for (const p of map.palms) box(p.x, 3, p.z, 0.2, 3, 0.2);
+    for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
+    box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
     box(0, CURB + 0.55, RAIL_Z, 96, 0.55, 0.08);
   }
   const blocked = (x, z, pad = 0.5) => map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad) || Math.abs(x) > 95 || z < -59 || z > RAIL_Z - 0.4;

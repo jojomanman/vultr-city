@@ -31,7 +31,7 @@ function groundGeometry() {
   return g;
 }
 
-function groundMaterial(U) {
+function groundMaterial(U, park) {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0 });
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, { uRefl: U.refl, uReflM: U.reflM, uWet: U.wet });
@@ -60,6 +60,9 @@ function groundMaterial(U) {
       vec3 pave = vec3(0.19, 0.18, 0.175) * (0.8 + 0.4 * h21(floor(tile))) * (0.85 + 0.3 * grain) * (1. - 0.45 * joint);
       pave = mix(vec3(0.33), pave, smoothstep(0.118, 0.128, vWp.y));
       col = mix(col, pave, side);
+      float lawn = step(${park.x0}., P.x) * step(P.x, ${park.x1}.) * step(${park.z0}., P.y) * step(P.y, ${park.z1}.) * step(0.05, vWp.y);
+      float path = max(step(abs(P.x - ${(park.x0 + park.x1) / 2}.), 1.3), step(abs(P.y), 1.3)) * step(abs(P.x - ${(park.x0 + park.x1) / 2}.) + abs(P.y), 40.);
+      col = mix(col, vec3(0.04, 0.12, 0.05) * (0.6 + 0.8 * grain) * (0.7 + 0.6 * blot), lawn * (1. - path));
       col = mix(col, vec3(0.5, 0.4, 0.28) * (0.75 + 0.5 * grain), sand);
       gPuddle = smoothstep(0.50, 0.66, fbm(P * 0.17 + 3.)) * (1. - sand) * uWet;
       gMirror = (1. - sand) * mix(0.2, 1.0, gPuddle) * mix(1.0, 0.3, side) * uWet;   // damp asphalt glints, only puddles mirror
@@ -167,7 +170,7 @@ export function buildWorld(scene, map, U) {
     m.castShadow = shadow; m.receiveShadow = shadow; m.layers.set(layer); m.frustumCulled = false; scene.add(m); return m;
   };
 
-  const ground = new THREE.Mesh(groundGeometry(), groundMaterial(U));
+  const ground = new THREE.Mesh(groundGeometry(), groundMaterial(U, map.park));
   ground.receiveShadow = true; ground.layers.set(1); scene.add(ground);
 
   const seaN = (() => {   // ripples as a tiling normal map
@@ -236,6 +239,15 @@ export function buildWorld(scene, map, U) {
   const palms = map.palms.map(p => ({ p: V(p.x, CURB, p.z), ry: p.h, s: V(1, 0.9 + rnd() * 0.3, 1) }));
   inst(trunk, new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.95 }), palms);
   inst(crown, new THREE.MeshStandardMaterial({ color: 0x2f4a1f, roughness: 0.6, alphaMap: frondTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), palms);
+
+  // ---- park trees and the plaza fountain ----
+  const bark = new THREE.CylinderGeometry(0.12, 0.2, 3.2, 7).translate(0, 1.6, 0), leaf = new THREE.IcosahedronGeometry(1.9, 1).translate(0, 4.2, 0);
+  inst(bark, new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.95 }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), s: V(t.s, t.s, t.s) })));
+  inst(leaf, new THREE.MeshStandardMaterial({ color: 0x1f4a2a, roughness: 0.8, flatShading: true }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), ry: t.h, s: V(t.s, t.s * 0.9, t.s), color: 0x1f4a2a + (Math.floor(t.h * 40) << 8) })));
+  const fo = map.fountain;
+  inst(new THREE.CylinderGeometry(fo.r, fo.r, 0.9, 24).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
+  inst(new THREE.CylinderGeometry(fo.r - 0.25, fo.r - 0.25, 0.05, 24).translate(0, 0.86, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22e6ff).multiplyScalar(2.2) }), [{ p: V(fo.x, CURB, fo.z) }], { shadow: false });
+  inst(new THREE.CylinderGeometry(0.15, 0.3, 2.6, 10).translate(0, 1.3, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
 
   // ---- promenade rail, pier and its wheel ----
   const posts = []; for (let x = -96; x <= 96; x += 2.4) posts.push({ p: V(x, CURB, RAIL_Z) });
