@@ -88,4 +88,13 @@ const stand = (sim, x, z, y = 0.3) => { sim.player.body.setTranslation({ x, y, z
   A.pad.throttle = 1; run(sim, 2);
   check('each bike follows its own pad', Math.abs(bikes[0].speed) > 6 && Math.abs(bikes[1].speed) < 1, `${f1(bikes[0].speed)} ${f1(bikes[1].speed)}`);
 }
+{ // a mirrored client sees the rider on the bike and the boat where the server has them
+  const sim = await createSim(RAPIER, { solo: false }), A = sim.join('a'), bk = sim.cars.find(c => c.kind === 'bike');
+  A.body.setTranslation({ x: bk.x + 1, y: 0.3, z: bk.z }, true); run(sim, 0.3); A.pad.enter = true; sim.step(); A.pad.enter = false; run(sim, 0.8); A.pad.throttle = 1; run(sim, 1);
+  const mirror = await createSim(RAPIER, { solo: false }); mirror.join('a', 'a', A.slot);
+  mirror.apply(sim.snapshot(true).buffer); mirror.blend(1, 0);
+  const mb = mirror.cars[sim.cars.indexOf(bk)], mA = mirror.players[0], boat = sim.cars.findIndex(c => c.kind === 'boat');
+  check('mirror: rider on the bike, bike in place', mA.state === 'driving' && mA.car === mb && Math.hypot(mb.x - bk.x, mb.z - bk.z) < 0.05 && mb.spin.every(Number.isFinite), `${mA.state} ${f1(mb.x - bk.x)}`);
+  check('mirror: boat afloat at the server pose', Math.abs(mirror.cars[boat].y - sim.cars[boat].y) < 0.02, f1(mirror.cars[boat].y));
+}
 process.exit(failed ? 1 : 0);

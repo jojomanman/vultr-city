@@ -969,7 +969,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
      Delta: a person, car or barrel whose record equals the one last sent is left out; `full` (once a second and
      whenever someone joins) sends all, so a client that missed snapshots is whole again within a second.
      A mirror never steps: apply() keeps the last two samples of everything, blend() writes the pose between them. */
-  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call'], WEAPONS = [null, 'pistol', 'rifle'], STRIKES = [null, 'punch', 'kick'];
+  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call', 'leaving'], WEAPONS = [null, 'pistol', 'rifle'], STRIKES = [null, 'punch', 'kick'];
   const wire = new DataView(new ArrayBuffer(8192)), bytes = new Uint8Array(wire.buffer), keys = new Map(), cm = v => clamp(Math.round(v * 100), -32768, 32767), ang = a => Math.round(wrap(a) / Math.PI * 127);
   sim.snapshot = full => {
     let o = 9;
@@ -1033,7 +1033,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       c.x = mix(a.x, b.x); c.y = mix(a.y, b.y); c.z = mix(a.z, b.z); c.q = q; c.speed = b.speed;
       c.h = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)); c.up = 1 - 2 * (q.x * q.x + q.z * q.z);
       c.vx = Math.sin(c.h) * c.speed; c.vz = Math.cos(c.h) * c.speed;
-      for (let i = 0; i < 4; i++) c.spin[i] += c.speed / c.T.r * dt;
+      for (let i = 0; i < c.spin.length; i++) c.spin[i] += c.speed / c.T.r * dt;
     }
     for (const p of sim.props) if (p.jet > 0) p.jet -= dt;
   };

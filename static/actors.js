@@ -215,6 +215,7 @@ function pedView(p, scene, me = false) {
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
   const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), seatAt = new THREE.Vector3();
+  let rideState = '', rideT = 0;
   act.Aim_Top.play().setEffectiveWeight(0);   // arms and chest of the aim pose, laid over the legs-only gaits while armed and moving
   /* Crossfade to a clip. A once-clip runs `span` seconds (the sim's own timer; negative = played backwards) and holds its last frame; `tag` restarts it. */
   const play = (name, once = 0, tag = '', span = 0) => {
@@ -243,7 +244,8 @@ function pedView(p, scene, me = false) {
       root.position.set(t.x, Math.max(p.y, t.y - 0.2), t.z);
     } else if (ride) {   // get on: sit down onto the seat from where you stand; ride; get off: stand up out of it
       wasRag = false; ride.seat.getWorldPosition(seatAt); ride.seat.getWorldQuaternion(root.quaternion);
-      if (p.state === 'entering') { root.position.set(p.x, p.y, p.z).lerp(seatAt, clamp(p.t / 0.65, 0, 1)); play('Sitting_Enter', 1, '', 0.65); }
+      rideT = rideState === p.state ? rideT + dt : 0; rideState = p.state;   // own clock: a mirrored person has no sim timer
+      if (p.state === 'entering') { root.position.set(p.x, p.y, p.z).lerp(seatAt, clamp(rideT / 0.65, 0, 1)); play('Sitting_Enter', 1, '', 0.65); }
       else { root.position.copy(seatAt); if (p.state === 'leaving') play('Sitting_Exit', 1, '', 0.45); else play('Driving_Loop'); }
     } else {
       wasRag = false; root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);

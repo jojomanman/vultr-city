@@ -101,7 +101,7 @@ export function vehicleView(c, scene, glow, paintHex) {
   const decal = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
   decal.layers.set(1); scene.add(decal);
   const wake = c.kind === 'boat' ? [1, -1].map(side => { const m = decal.clone(); m.material = decal.material.clone(); m.userData.side = side; scene.add(m); return m; }) : [];
-  let lastH = c.h, lean = 0, pitch = 0, t = 0, wrecked = false;
+  let lastH = c.h, lean = 0, pitch = 0, t = 0, wrecked = false, rpm = 0;
   return (dt) => {
     t += dt;
     g.position.set(c.x, c.y, c.z); g.rotation.set(0, c.h, 0);
@@ -132,11 +132,12 @@ export function vehicleView(c, scene, glow, paintHex) {
       pitch += (clamp(fwd / T.top, -1, 1) * 0.2 - pitch) * Math.min(1, dt * 3);   // nose down to fly forward
       lean += (clamp(-turn * sp / 30, -0.3, 0.3) - lean) * Math.min(1, dt * 3);
       body.rotation.set(pitch, 0, lean);
-      P.rotor.rotation.y += c.rpm * dt * 42; P.tail.rotation.x += c.rpm * dt * 90;
-      P.blur.material.opacity = clamp((c.rpm - 0.4) * 0.45, 0, 0.3);
+      rpm = clamp(rpm + (on ? dt / 2.5 : -dt / 5), 0, 1);   // the sim's spin-up, redone here: rpm is not in a multiplayer snapshot
+      P.rotor.rotation.y += rpm * dt * 42; P.tail.rotation.x += rpm * dt * 90;
+      P.blur.material.opacity = clamp((rpm - 0.4) * 0.45, 0, 0.3);
       P.strobe.visible = on && (t % 1.2) < 0.08;
-      const near = clamp(1 - c.alt / 12, 0, 1) * c.rpm, sea = groundH(c.x, c.z) < WATER_Y && c.z > RAIL_Z;
-      decal.visible = near > 0.05; decal.scale.set(9 + c.alt, 1, 9 + c.alt); decal.rotation.y = t * 0.6;
+      const alt = c.y - T.hy - groundH(c.x, c.z), near = clamp(1 - alt / 12, 0, 1) * rpm, sea = groundH(c.x, c.z) < WATER_Y && c.z > RAIL_Z;
+      decal.visible = near > 0.05; decal.scale.set(9 + alt, 1, 9 + alt); decal.rotation.y = t * 0.6;
       decal.material.color.setRGB(...(sea ? [0.5, 0.55, 0.6] : [0.42, 0.36, 0.26]).map(v => v * near));
       decal.position.set(c.x, (sea ? WATER_Y : groundH(c.x, c.z)) + 0.05, c.z);
     }
