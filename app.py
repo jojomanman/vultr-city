@@ -67,6 +67,9 @@ db = sqlite3.connect(RUNS / "city.db", check_same_thread=False, isolation_level=
 db.execute("""CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY, session TEXT, model TEXT, created REAL, game_t INT, cash INT,
   state TEXT, level TEXT, motive TEXT, goal TEXT, steps TEXT, intent TEXT, target TEXT, verdict TEXT, why TEXT, ttft_ms INT, total_ms INT)""")
 db.execute("DELETE FROM plans WHERE created < ?", (time.time() - KEEP_DAYS * 86400,))
+db.execute("CREATE TABLE IF NOT EXISTS daily (day TEXT PRIMARY KEY, calls INT)")   # the cap's count outlives a restart: a deploy does not hand out a fresh day
+daily["day"] = time.strftime("%Y-%m-%d")
+daily["calls"] = (db.execute("SELECT calls FROM daily WHERE day = ?", (daily["day"],)).fetchone() or [0])[0]
 
 
 def _ip(request):
@@ -93,6 +96,7 @@ def _spend():
     if daily["calls"] >= DAILY_CAP:
         return False
     daily["calls"] += 1
+    db.execute("INSERT OR REPLACE INTO daily VALUES (?, ?)", (day, daily["calls"]))
     return True
 
 

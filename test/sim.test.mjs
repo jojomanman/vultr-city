@@ -106,6 +106,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
 { // soak: 3 minutes of traffic and pedestrians, nothing explodes
   const sim = await createSim(RAPIER, { seed: 11 }); const t0 = performance.now();
   run(sim, 180);
+  until(sim, 5, () => sim.cars.every(c => c.y < 4));   // traffic takes the stunt ramps: one may be in the air at the 180th second, none may stay there
   const ms = (performance.now() - t0) / (180 * 60), bad = sim.cars.filter(c => !isFinite(c.x) || c.y < -1 || c.y > 4 || Math.abs(c.x) > 100), wrecks = sim.cars.filter(c => c.damage >= 1).length;
   check('3 min soak: finite, on the map', bad.length === 0 && sim.peds.every(p => isFinite(p.x) && Math.abs(p.x) < 100), `${ms.toFixed(2)} ms/step, wrecks ${wrecks}, max damage ${Math.max(...sim.cars.map(c => c.damage)).toFixed(2)}`);
   check('step cost leaves room for 60 fps', ms < 4, `${ms.toFixed(2)} ms`);
@@ -341,8 +342,15 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
   Object.assign(r, { state: 'stagger', t: 0, push: { x: 0, z: 0 } }); sim.step();   // what a punch does
   check('a hit throws the rider off as a ragdoll and the bike falls', !!r.rag && b.down, `rag ${!!r.rag}, down ${b.down}`);
+  run(sim, 1.2); const side = [Math.cos(b.h), -Math.sin(b.h)]; let reach = 9;   // the bike has slid to a stop; walk at it from the side
+  P.body.setTranslation({ x: b.x + side[0] * 2, y: 0.2, z: b.z + side[1] * 2 }, true); P.pad.mx = -side[0]; P.pad.mz = -side[1];
+  run(sim, 2.5, () => { reach = Math.min(reach, Math.hypot(P.x - b.x, P.z - b.z)); }); P.pad.mx = P.pad.mz = 0;
+  check('a bike lying on the road is in a walker\'s way', reach > 0.5 && reach < 0.8, `stopped ${reach.toFixed(2)} m from its middle`);
+  P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
+  run(sim, 20, () => { if (!r.rag) sim.knock(r, 0, 0, 0); }); mirror.apply(sim.snapshot(true).buffer);
+  check('left lying for 20 s, the bike is off the road, on a mirror too', b.gone && !b.body.isEnabled() && mirror.bikes[0].gone, `gone ${b.gone}, mirror ${mirror.bikes[0].gone}`);
   const back = until(sim, 60, () => r.state === 'ride');
-  check('back on their feet, the rider walks to the bike and rides on', r.state === 'ride' && !b.down, `${back.toFixed(1)} s`);
+  check('back on their feet, the rider walks to where it lay and rides on', r.state === 'ride' && !b.down && !b.gone, `${back.toFixed(1)} s`);
   const d = sim.dogs[0], o = d.owner;
   P.body.setTranslation({ x: d.x + 12, y: 0.2, z: d.z }, true); P.weapon = 'pistol'; P.aim = Math.PI / 2; P.pad.shoot = true;   // a shot fired 12 m off, away from everyone
   let barked = false, fled = false; run(sim, 3, () => { barked ||= sim.events.some(e => e.type === 'bark' && e.dog === d.id); fled ||= barked && d.act === 'flee'; });
@@ -350,6 +358,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('gunfire near a dog: it barks, then runs from it', fled, d.act);
   sim.knock(o, 0, 0, 0); let guard = false; run(sim, 1, () => { guard ||= !d.leash && d.act === 'guard'; });
   check('its walker goes down: the dog is let go and stays by them', guard, `${d.act} leash ${d.leash}`);
+  P.body.setTranslation({ x: d.x + 1.5, y: 0.2, z: d.z }, true); P.pad.mx = -1; let near = 9; run(sim, 2, () => { near = Math.min(near, Math.hypot(P.x - d.x, P.z - d.z)); }); P.pad.mx = 0;
+  check('nobody walks through a dog', near > 0.4, `closest ${near.toFixed(2)} m`);
   mirror.apply(sim.snapshot(true).buffer); mirror.blend(1, 0);
   const off = Math.max(...sim.bikes.map((b, i) => Math.hypot(b.x - mirror.bikes[i].x, b.z - mirror.bikes[i].z)), ...sim.dogs.map((d, i) => Math.hypot(d.x - mirror.dogs[i].x, d.z - mirror.dogs[i].z)));
   const size = sim.snapshot(true).length - (() => { const s = sim.bikes.splice(0), t = sim.dogs.splice(0), n = sim.snapshot(true).length; sim.bikes.push(...s); sim.dogs.push(...t); return n; })();
@@ -389,5 +399,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('metres away (a respawn): there at once', apart() < 0.05, `${(apart() * 100).toFixed(1)} cm apart`);
   sim.knock(P, 3, 0, 0); go(2.5); const lying = apart(); go(6);
   check('knocked down it lies where the server has it, and walks on from there', lying < 0.05 && P.state === 'idle' && apart() < 0.05, `${(lying * 100).toFixed(1)} cm while down, ${P.state}, ${(apart() * 100).toFixed(1)} cm after`);
+}
+{ // a knockout pays whoever did it, and nobody when nobody did (a traffic wreck that blows up beside you)
+  const sim = await createSim(RAPIER, { solo: false }), P = sim.join('p1'), walkers = sim.peds.filter(p => p.state === 'walk'), a = walkers[0];
+  const o = walkers.reduce((f, p) => Math.hypot(p.x - a.x, p.z - a.z) > Math.hypot(f.x - a.x, f.z - a.z) ? p : f), cash = P.cash, kos = sim.stats.kos, loot = o.wallet;
+  a.hp = 1; sim.explode(a.x + 1, a.y, a.z, 7); sim.step();
+  check('a blast nobody set off: its knockout is nobody\'s', P.cash === cash && sim.stats.kos === kos && a.hp <= 0, `cash ${P.cash - cash}, kos ${sim.stats.kos - kos}`);
+  o.hp = 1; sim.explode(o.x + 1, o.y, o.z, 7, P); sim.step();
+  check('a player\'s blast: the knockout and the wallet are theirs', loot > 0 && P.cash === cash + loot && sim.stats.kos === kos + 1, `cash ${P.cash - cash} of ${loot}, kos ${sim.stats.kos - kos}`);
 }
 process.exit(failed ? 1 : 0);

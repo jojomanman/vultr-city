@@ -8,7 +8,7 @@
 export const LEASH = 3.2;   // m from the walker's body to the dog's collar when taut
 export const DOG_ACTS = ['heel', 'sniff', 'bark', 'chase', 'flee', 'guard'];
 const RIDE_OFF = 5.4;   // m right of the road's centre line: the curb side of the lane, out of the cars' way
-const BIKES = 4, DOGS = 3, CALM_FOOT = new Set(['walk', 'jog', 'idle']);
+const BIKES = 4, DOGS = 3, LEFT_S = 20, CALM_FOOT = new Set(['walk', 'jog', 'idle']);
 
 export function createSpecials(sim, k) {
   const { rnd, DT, NODES, EDGES, ROAD_HW, makePed, knock, move, groundH, blocked, hyp, wrap, clamp, everyone, say } = k;
@@ -94,9 +94,10 @@ export function createSpecials(sim, k) {
     const p = b.rider;
     b.v = Math.max(0, b.v - 7 * DT); b.x += Math.sin(b.h) * b.v * DT; b.z += Math.cos(b.h) * b.v * DT;
     b.lean += (b.side * 1.42 - b.lean) * Math.min(1, DT * 9);
+    if (sim.time - b.left > LEFT_S) b.gone = true;   // nobody came back for it in 20 s: off the road, and back when its rider stands where it lay
     if (p.rag || !CALM_FOOT.has(p.state) || sim.time - b.left < 5) return;
     if (move(p, b.x, b.z, 1.6) > 0.9) return;   // overrides the walk the ped brain set this tick
-    Object.assign(b, { down: false, lean: 0, v: 0, line: nearestLine(b.x, b.z, b.h) });
+    Object.assign(b, { down: false, gone: false, lean: 0, v: 0, line: nearestLine(b.x, b.z, b.h) });
     p.state = 'ride'; p.h = b.h;
     p.body.setTranslation({ x: b.x, y: groundH(b.x, b.z) + 0.03, z: b.z }, true);
   }
@@ -180,11 +181,11 @@ export function createSpecials(sim, k) {
   return {
     step() { for (const b of sim.bikes) ride(b); for (const d of sim.dogs) dogStep(d); },
     write({ counted, u8, i8, i16, cm, ang }) {
-      counted('k', sim.bikes, b => { i16(cm(b.x)); i16(cm(b.z)); i8(ang(b.h)); i8(Math.round(clamp(b.lean, -1.27, 1.27) * 100)); u8(Math.min(255, Math.round(b.v * 20))); u8(b.down ? 1 : 0); });
+      counted('k', sim.bikes, b => { i16(cm(b.x)); i16(cm(b.z)); i8(ang(b.h)); i8(Math.round(clamp(b.lean, -1.27, 1.27) * 100)); u8(Math.min(255, Math.round(b.v * 20))); u8(+b.down | (b.gone ? 2 : 0)); });
       counted('d', sim.dogs, d => { i16(cm(d.x)); i16(cm(d.z)); i8(ang(d.h)); u8(Math.min(255, Math.round(d.v * 20))); u8(DOG_ACTS.indexOf(d.act) | (d.leash ? 8 : 0) | (sim.time - d.bark < 0.25 ? 16 : 0)); });
     },
     read({ u8, i8, i16, rad }) {
-      for (let n = u8(); n--;) { const b = sim.bikes[u8()], s = { x: i16() / 100, z: i16() / 100, h: rad(), lean: i8() / 100, v: u8() / 20 }; b.down = !!u8(); b.net = [b.net ? b.net[1] : s, s]; }
+      for (let n = u8(); n--;) { const b = sim.bikes[u8()], s = { x: i16() / 100, z: i16() / 100, h: rad(), lean: i8() / 100, v: u8() / 20 }, bits = u8(); b.down = !!(bits & 1); b.gone = !!(bits & 2); b.net = [b.net ? b.net[1] : s, s]; }
       for (let n = u8(); n--;) {
         const d = sim.dogs[u8()], s = { x: i16() / 100, z: i16() / 100, h: rad(), v: u8() / 20 }, bits = u8();
         Object.assign(d, { act: DOG_ACTS[bits & 7], leash: !!(bits & 8), barking: !!(bits & 16) }); d.net = [d.net ? d.net[1] : s, s];

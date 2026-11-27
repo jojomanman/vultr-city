@@ -57,7 +57,7 @@ export const PLACES = [
 ].map(p => ({ ...p, x: sqx(p.x), z: sqz(p.z), road: sq(...p.road) }));
 const COLORS = ['red', 'white', 'black', 'silver', 'blue', 'yellow', 'green', 'orange', 'teal', 'purple'];
 const SUSP_REST = 0.30, DT = 1 / 60;
-const G_WORLD = 1, G_CAR = 2, G_PED = 4, G_RAG = 8;
+const G_WORLD = 1, G_CAR = 2, G_PED = 4, G_RAG = 8, G_PET = 16;
 const grp = (member, filter) => (member << 16) | filter;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hyp = Math.hypot;
@@ -435,7 +435,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]].map(L => L.map(([x, z]) => sq(x, z)));
   function makePed(x, z, isPlayer, id = 'you', rnd = mainRnd) {   // specials.js passes its own stream
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, groundH(x, z) + 0.02, z).lockRotations().setCanSleep(false));
-    world.createCollider(R.ColliderDesc.capsule(0.55, BODY_R).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
+    world.createCollider(R.ColliderDesc.capsule(0.55, BODY_R).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED | G_PET)), body);
     const p = { id: isPlayer ? id : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,
       tough: rnd() < 0.3, seed: Math.floor(rnd() * 1e6), strike: null, cd: 0, mood: null, rag: null, car: null, push: null, lastHit: -99,
       loop: Math.floor(rnd() * 3), wp: 0, home: 'walk', role: 'route', fear: null, wary: null, until: 0, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 2.4, pace: 1.15 + rnd() * 0.5 };
@@ -566,7 +566,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     if (hit.hp <= 0) { knock(hit, sh * 4, 1.2, ch * 4, 1.3); if (P.isPlayer && !hit.isPlayer) knockedOut(hit, P); } else { hit.state = 'stagger'; hit.t = 0; hit.strike = null; hit.push = { x: sh * 1.5, z: ch * 1.5 }; }
     provoke(hit);
   }
-  /* The cash goes to whoever did it; a blast has no owner, so the nearest player gets it. */
+  /* The cash goes to whoever did it: the hand, the bumper, or the one whose grenade, shot barrel or rocket it was (and the wrecks that set off). A fall has no owner: the nearest player. */
   function knockedOut(o, by = nearP(o)) { const loot = o.wallet; o.wallet = 0; by.cash += loot; sim.stats.kos++; say(`knocked out ${o.id}, took $${loot}`); sim.events.push({ type: 'cash', amount: loot }); }
   /* Violence has witnesses: the victim and anyone tough nearby fight back, everyone else runs. */
   function provoke(victim) {
@@ -608,14 +608,14 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       if (k < 0.25 && p.hp > 0 && !p.rag) { Object.assign(p, { state: 'stagger', t: 0, strike: null, push: { x: dx / d * 3, z: dz / d * 3 } }); continue; }   // the edge of a blast rocks you, it does not throw you
       knock(p, dx / d * 5 * k, 2 + 4 * k, dz / d * 5 * k);   // no-op for someone already down: they get the shove below
       for (const b of p.rag) b.applyImpulse({ x: dx / d * 7 * k * b.mass(), y: 5 * k * b.mass(), z: dz / d * 7 * k * b.mass() }, true);
-      if (!p.isPlayer && alive && p.hp <= 0) knockedOut(p);
+      if (!p.isPlayer && alive && p.hp <= 0 && by) knockedOut(p, by);   // a wreck nobody set off pays nobody
     }
     for (const c of sim.cars) {
       const dx = c.x - x, dz = c.z - z, d = hyp(dx, dz) || 0.01, k = 1 - d / (R0 + 2), m = c.body.mass();
       if (k <= 0) continue;
       c.body.wakeUp(); c.body.applyImpulse({ x: dx / d * 7 * k * m, y: 4 * k * m, z: dz / d * 7 * k * m }, true);
       c.body.applyTorqueImpulse({ x: (rnd() - 0.5) * 4 * k * m, y: (rnd() - 0.5) * 2 * k * m, z: (rnd() - 0.5) * 4 * k * m }, true);
-      c.damage = Math.min(1, c.damage + 1.1 * k * (c.armor || 1));
+      c.damage = Math.min(1, c.damage + 1.1 * k * (c.armor || 1)); c.by = by || c.by;   // if this wrecks it, its blast is theirs too
     }
     for (const p of sim.props) if (!p.gone && hyp(p.x - x, p.z - z) < R0 * (p.kind === 'lamp' ? 0.6 : 1)) smash(p, p.x - x, p.z - z);
     for (const b of sim.barrels) if (!b.gone && b.fuse === null && hyp(b.x - x, b.z - z) < R0) { b.fuse = 0.15 + rnd() * 0.4; b.by = by; }
@@ -645,8 +645,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       c.fire = (c.fire ?? 4) - DT;
       if (c.fire <= 0 && !c.blown) {
         c.blown = true;
-        if (c.driver) { const d = c.driver; unseat(d, c); if (d.isPlayer) say('your car blew up with you in it'); }
-        explode(c.x, c.y, c.z, BLAST.car);
+        const d = c.driver;
+        if (d) { unseat(d, c); if (d.isPlayer) say('your car blew up with you in it'); }
+        explode(c.x, c.y, c.z, BLAST.car, d?.isPlayer ? d : c.by); c.by = null;
       }
       if (c.fire < -25 && !c.driver?.isPlayer) respawn(c);
     }
@@ -981,6 +982,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
   // cyclists and dog walkers (specials.js), from their own random stream so nothing above moves
   const specials = createSpecials(sim, { rnd: mulberry(seed * 31 + 5), DT, NODES, EDGES, ROAD_HW, makePed, knock, move, groundH, blocked, hyp, wrap, clamp, everyone, say });
+  /* A bike lying on the road and a dog are in a walker's way: people and players only (G_PET), so no wheel bumps over them and no sight ray stops at them. */
+  const LYING = { hx: 0.3, hz: 0.55 }, pet = (o, desc) => { o.body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(o.x, 0, o.z)); world.createCollider(desc.setCollisionGroups(grp(G_PET, G_PED)), o.body); };
+  for (const b of sim.bikes) { pet(b, R.ColliderDesc.cuboid(LYING.hx, 0.2, LYING.hz)); b.body.setEnabled(false); }
+  for (const d of sim.dogs) pet(d, R.ColliderDesc.ball(0.22));
 
   // ---- breakables: glass, crates, fences, lamp posts, hydrants -----------------------------------------------
   /* Props are real bodies where they must be (crates, poles, planks, shards), static colliders where they only
@@ -1111,6 +1116,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     blastStep();
     propStep();
     specials.step();
+    for (const b of sim.bikes) { const lies = b.down && !b.gone; if (lies !== b.body.isEnabled()) b.body.setEnabled(lies); if (lies) { b.body.setNextKinematicTranslation({ x: b.x, y: groundH(b.x, b.z) + 0.2, z: b.z }); b.body.setNextKinematicRotation(yawQuat(b.h)); } }
+    for (const d of sim.dogs) d.body.setNextKinematicTranslation({ x: d.x, y: groundH(d.x, d.z) + 0.25, z: d.z });
     world.step();
     for (const c of sim.cars) readCar(c);
     for (const P of sim.players) if (P.car && P.state === 'driving') sim.stats.distance += Math.abs(P.car.speed) * DT;
@@ -1292,6 +1299,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     if (u.shoot && sim.player.weapon) own.h = sim.player.aim;
     for (const w of walls) if (!w.of?.gone && !w.of?.dead) shove(own, w);
     for (const c of sim.cars) if (!c.off && c.y - c.T.hy < 1.5) shove(own, { x: c.x, z: c.z, hx: c.T.hx, hz: c.T.hz }, c.h);
+    for (const b of sim.bikes) if (b.down && !b.gone) shove(own, { x: b.x, z: b.z, ...LYING }, b.h);
+    for (const d of sim.dogs) shove(own, { x: d.x, z: d.z, hx: 0.2, hz: 0.2 });
     own.ring[ticks & 255] = { n: ticks, x: own.x, z: own.z, h: own.h };
     return ticks;
   };

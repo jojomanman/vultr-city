@@ -66,7 +66,7 @@ function bikeView(b, scene) {
   const qY = new THREE.Quaternion(), qR = new THREE.Quaternion(), Z = V(0, 0, 1);
   b.pose = { saddle: V(0, 0, 0), pedals: [V(0, 0, 0), V(0, 0, 0)], grips: [V(0, 0, 0), V(0, 0, 0)], q: new THREE.Quaternion(), fwd: V(0, 0, 1) };
   return (dt, cam) => {
-    root.visible = Math.hypot(b.x - cam.x, b.z - cam.z) < 110;
+    root.visible = !b.gone && Math.hypot(b.x - cam.x, b.z - cam.z) < 110;
     if (!root.visible) return;
     const yaw = wrap(b.h - lastH) / Math.max(dt, 1e-3); lastH = b.h;
     root.position.set(b.x, groundH(b.x, b.z), b.z);

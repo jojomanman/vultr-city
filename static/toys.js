@@ -80,14 +80,14 @@ export function createToys(sim, R, k) {
           || everyone().some(p => p !== m.owner && !p.rag && p.state !== 'driving' && hyp(p.x - m.x, p.z - m.z) < 0.45)
           || sim.barrels.some(b => !b.gone && hyp(b.x - m.x, b.z - m.z) < 0.4) || sim.props.some(p => !p.gone && p.kind !== 'glass' && hyp(p.x - m.x, p.z - m.z) < 0.5);
       }
-      if (m.hit) explode(m.x, m.y, m.z, k.BLAST.rocket);
+      if (m.hit) explode(m.x, m.y, m.z, k.BLAST.rocket, m.owner);
     }
     sim.rockets = sim.rockets.filter(m => !m.hit);
   }
   function stickyStep() {
     for (const s of sim.stickies) {
       if (s.body) { Object.assign(s, s.body.translation()); attach(s); } else if (s.on) follow(s);
-      if (s.fuse != null && (s.fuse -= DT) <= 0) { if (s.body) world.removeRigidBody(s.body); s.gone = true; explode(s.x, s.y, s.z, k.BLAST.sticky); }
+      if (s.fuse != null && (s.fuse -= DT) <= 0) { if (s.body) world.removeRigidBody(s.body); s.gone = true; explode(s.x, s.y, s.z, k.BLAST.sticky, s.owner); }
     }
     sim.stickies = sim.stickies.filter(s => !s.gone && !(s.on?.car?.blown));   // a car that already blew up took its bombs with it
   }
