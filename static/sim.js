@@ -238,7 +238,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       if (hit > 2.5) { c.body.setAngvel({ x: w.x, y: w.y + clamp((w.y - c.wy) * 1.2, -3, 3), z: w.z }, true); c.stun = Math.min(1.2, hit * 0.12); }
       if (hit > 5.5 && c.parts < 4) { c.parts++; sim.events.push({ type: 'part', car: c, x: ix, y: c.y + 0.1, z: iz, vx: c.vx - dvx * 0.4, vz: c.vz - dvz * 0.4, part: Math.abs(lz) > Math.abs(lx) ? 'bumper' : 'door' }); }
       if (c.driver?.isPlayer) { sim.stats.crashes++; if (hit > 3) say(`crashed ${c.id} at ${Math.round(Math.abs(c.speed) * 3.6)} km/h`); }
-      else if (c.brain && hit > 3) c.panic = 8;
+      else if (c.brain && hit > 3) { c.panic = 8; honk(c, true); }
     }
     c.fresh = false; c.vx = v.x; c.vz = v.z; c.speed = v.x * sh + v.z * ch;
     const w = c.body.angvel(), side = v.x * ch - v.z * sh, lat = side - w.y * T.wb, fwd = Math.abs(c.speed) + 1;   // lat = sideways speed of the rear axle
@@ -261,7 +261,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* What a driver looks at: the nearest car or person in a 2.6 m corridor ahead. */
   function ahead(c) {
     let best = null;
-    const see = (x, z, r, speed, kind) => { const [lx, lz] = local(c, x, z), d = lz - c.T.hz - r; if (d > -1 && d < 30 && Math.abs(lx) < 1.3 + r * 0.5 && (!best || d < best.dist)) best = { dist: Math.max(0, d), speed, kind }; };
+    const see = (x, z, r, speed, kind) => { const [lx, lz] = local(c, x, z), d = lz - c.T.hz - r; if (d > -1 && d < 30 && Math.abs(lx) < 1.3 + r * 0.5 && (!best || d < best.dist)) best = { dist: Math.max(0, d), speed, kind, lx }; };
     for (const o of sim.cars) if (o !== c) see(o.x, o.z, o.T.hz * 0.8, o.vx * Math.sin(c.h) + o.vz * Math.cos(c.h), 'car');
     for (const p of everyone()) if (p.state !== 'driving' && p !== c.driver) see(p.x, p.z, 0.3, 0, 'ped');
     return best;
@@ -303,16 +303,75 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     c.yieldT -= DT; c.panic -= DT;
     if (c.yieldT > 0 || c.damage >= 1) return applyControls(c, { brake: 1 });
     const plan = { speed: c.panic > 0 ? 85 : b.cruise }, f = follow(c, 5 + Math.abs(c.speed) * 0.45);
+    let s = sensors(c, f);
+    if (s.ahead?.kind === 'ped' && s.ahead.dist < 14) {   // someone on the road: steer round them on the far side, slowly
+      const side = s.ahead.lx > 0 ? -2.4 : 2.4;
+      f.aim.x += side * Math.cos(c.h); f.aim.z -= side * Math.sin(c.h); plan.speed = Math.min(plan.speed, 14); s = sensors(c, f);
+    }
+    if (c.blind > sim.time && s.ahead?.kind === 'car') s.ahead = null;   // looking at a phone: drives into whatever is ahead
+    c.blocked = s.ahead && s.ahead.dist < 9 && s.ahead.speed < 1 ? c.blocked + DT : 0;
+    if (c.blocked > (s.ahead?.kind === 'ped' ? 1.2 : 4)) honk(c, c.blocked > 8);   // people in the road at once, a queue only when it stops moving
     trackStuck(c, plan.speed);
-    applyControls(c, control0(sensors(c, f), plan, c.mem));
+    applyControls(c, control0(s, plan, c.mem));
     if (c.stuck > 14 && hyp(c.x - nearP(c).x, c.z - nearP(c).z) > 55) respawn(c);
+  }
+  function honk(c, long) {
+    if (sim.time < (c.honkAt || 0)) return;
+    c.honkAt = sim.time + 4 + rnd() * 3;
+    sim.events.push({ type: 'honk', car: c, x: c.x, z: c.z, long });
+  }
+  /* Now and then a driver stops looking (Jonas 27 Nov: "traffic that ... crashes into each other"): a moving car with
+     another one close ahead in its lane ignores it for 3 s. Every 30-50 s, only where a player is near enough to see it. */
+  let nextBlind = 30;
+  function distract() {
+    if (sim.time < nextBlind) return;
+    nextBlind = sim.time + 1;
+    const c = sim.cars.find(c => c.brain && c.driver && !c.driver.isPlayer && c.speed > 6 && ahead(c)?.kind === 'car' && ahead(c).dist < 25 && hyp(c.x - nearP(c).x, c.z - nearP(c).z) < 70);
+    if (c) { c.blind = sim.time + 3; nextBlind = sim.time + 30 + rnd() * 20; }
+  }
+  /* The ambulance (Jonas 27 Nov: "an ambulance arriving after you hit someone"): parked by the hotel, it answers a person
+     knocked out cold, drives the lanes there with the siren on, treats them for 5 s (they get up), and drives back. The
+     downed wait for it instead of getting up on their own after 22 s. */
+  function route(from, to) {   // the lane that passes closest to `to`, reached through the junctions breadth first
+    const lanes = EDGES.flatMap(([u, w]) => [lane(u, w), lane(w, u)]).map(l => { const k = clamp(((to.x - l.s.x) * l.dx + (to.z - l.s.z) * l.dz) / l.len, 0, 1); return { l, x: l.s.x + l.dx * l.len * k, z: l.s.z + l.dz * l.len * k }; });
+    const end = lanes.sort((u, v) => hyp(u.x - to.x, u.z - to.z) - hyp(v.x - to.x, v.z - to.z))[0];
+    const a = NODES.reduce((b, n, i) => hyp(n[0] - from.x, n[1] - from.z) < hyp(NODES[b][0] - from.x, NODES[b][1] - from.z) ? i : b, 0), prev = { [a]: a }, todo = [a];
+    while (todo.length) { const i = todo.shift(); for (const n of ADJ[i]) if (!(n in prev)) { prev[n] = i; todo.push(n); } }
+    const nodes = [end.l.a]; while (nodes[0] !== a) nodes.unshift(prev[nodes[0]]);
+    const pts = [{ x: from.x, z: from.z }];
+    if (hyp(end.x - from.x, end.z - from.z) < 30) return [...pts, { x: end.x, z: end.z }];   // just down the road
+    for (let i = 1; i < nodes.length; i++) { const l = lane(nodes[i - 1], nodes[i]); pts.push(l.s, l.e); }
+    pts.push(end.l.s, { x: end.x, z: end.z });
+    return pts;
+  }
+  function ambulance(c) {
+    const m = c.medic, go = to => { c.path = route(c, to); c.seg = 0; c.mem = {}; c.body.wakeUp(); };
+    if (!m.job) {
+      const p = sim.peds.find(p => p.state === 'down' && p.hp <= 0 && p.t > 4 && !p.medic);
+      if (p) { m.job = p; p.medic = c; m.treat = 0; go(p); c.siren = true; sim.events.push({ type: 'siren', car: c, on: true }); say('someone called an ambulance'); }
+    } else if (m.job.state !== 'down') { m.job.medic = null; m.job = null; }
+    const there = !c.path || follow(c, 5).left < 3 || m.job && hyp(c.x - m.job.x, c.z - m.job.z) < 8;
+    if (m.job && there) {
+      if (Math.abs(c.speed) < 1 && (m.treat += DT) > 5) {
+        m.job.t = 999; m.job.medic = null; m.job = null; go(m.home); c.siren = false; sim.events.push({ type: 'siren', car: c, on: false });
+      }
+      return applyControls(c, { brake: 1 });
+    }
+    if (!m.job && there) {
+      if (hyp(c.x - m.home.x, c.z - m.home.z) < 12) { c.path = null; return applyControls(c, { handbrake: true }); }
+      go(m.home);   // back from a call, or pushed away from the stand
+    }
+    const f = follow(c, 5 + Math.abs(c.speed) * 0.45), s = sensors(c, f);   // again: the path may have just changed
+    trackStuck(c, 20);
+    applyControls(c, control0(s, { speed: Math.min(m.job ? 70 : 40, 4 + f.left * 1.8) }, c.mem));   // f: slows to a stop at the end of the path
+    if (m.job && s.ahead && s.ahead.dist < 12) honk(c, false);
   }
   function respawn(c) {
     for (let n = 0; n < 40; n++) {
       const e = EDGES[Math.floor(rnd() * EDGES.length)], l = rnd() < 0.5 ? lane(e[0], e[1]) : lane(e[1], e[0]), k = rnd(), x = l.s.x + (l.e.x - l.s.x) * k, z = l.s.z + (l.e.z - l.s.z) * k;
       if (sim.players.some(q => hyp(x - q.x, z - q.z) < 60) || sim.cars.some(o => o !== c && hyp(o.x - x, o.z - z) < 12)) continue;
       place(c, x, z, Math.atan2(l.dx, l.dz));
-      Object.assign(c, { damage: 0, fire: null, blown: false, dents: [], gen: c.gen + 1, color: COLORS[Math.floor(rnd() * COLORS.length)], path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 }, mem: {}, panic: 0, x, z });
+      Object.assign(c, { damage: 0, fire: null, blown: false, dents: [], gen: c.gen + 1, color: c.medic ? c.color : COLORS[Math.floor(rnd() * COLORS.length)], path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 }, mem: {}, panic: 0, x, z });
       if (!c.driver) { const d = sim.peds.filter(p => p.state === 'walk').sort((p, q) => hyp(q.x - nearP(q).x, q.z - nearP(q).z) - hyp(p.x - nearP(p).x, p.z - nearP(p).z))[0]; if (d) seat(d, c); else c.brain = null; }
       return;
     }
@@ -605,7 +664,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         if (p.t > 0.4) { p.state = p.mood || p.home; p.t = 0; }
         break;
       case 'down':
-        if (p.t > (p.hp <= 0 ? 22 : 3.2) && (resting(p) || p.t > 6)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.seen = false; p.state = 'getup'; p.t = 0; }
+        if (p.t > (p.hp <= 0 ? (p.medic ? 120 : 22) : 3.2) && (resting(p) || p.t > 6)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.seen = false; p.state = 'getup'; p.t = 0; }
         break;
       case 'getup': halt(p); p.v = 0; if (p.t > 1.1) { p.state = p.mood || p.home; p.t = 0; p.wp = nearestWp(p); } break;
     }
@@ -818,6 +877,11 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     d.wallet = wallet(i + 1); sim.peds.push(d); seat(d, c);
     Object.assign(c, { path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 } });
   });
+  {
+    const [x, z] = sq(-90.2, 26), c = makeCar('suv', x, z, 0, 'white'), d = makePed(x, z, false);
+    d.wallet = 20; sim.peds.push(d); seat(d, c);
+    c.medic = { home: { x, z }, job: null, treat: 0 }; c.path = null;
+  }
   for (const c of sim.cars) if (!c.brain) applyControls(c, { handbrake: true });
   // fuel barrels in threes on the pavement edge, where traffic, parked cars and passers-by are all in reach
   for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]].map(([x, z]) => sq(x, z)))
@@ -941,12 +1005,13 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   // ---- one 60 Hz tick ---------------------------------------------------------------------------------------
   sim.step = () => {
     sim.time += DT; sim.events.length = 0;
-    brawl();
+    brawl(); distract();
     for (const p of sim.peds) if (p.state !== 'driving') pedBrain(p);
     for (const P of sim.players) { playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
-      if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
+      if (c.medic && c.driver && !c.driver.isPlayer) ambulance(c);
+      else if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
       else if (!c.driver) applyControls(c, Math.abs(c.speed) > 2 ? { brake: 0.06 } : { handbrake: true });   // a bailed-out car rolls on, slowing
       else if (c.body.isSleeping()) c.body.wakeUp();   // a parked car sleeps; engine force alone does not wake it
       if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));

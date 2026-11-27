@@ -44,7 +44,7 @@ function groundMaterial(U, park) {
       float grain = vn(P * 38.0), blot = fbm(P * 0.35);
       float side = smoothstep(0.05, 0.11, vWp.y), sand = smoothstep(${(RAIL_Z + 0.3).toFixed(1)}, ${(RAIL_Z + 1.6).toFixed(1)}, P.y);
       vec3 col = vec3(0.05, 0.052, 0.058) * (0.7 + 0.6 * grain) * (0.75 + 0.5 * blot);
-      float dH = min(abs(P.y - 48.), abs(P.y + 48.)), dV = min(abs(P.x), min(abs(P.x - 84.), abs(P.x + 84.)));
+      float dH = min(abs(P.y - ${NODES[3][1].toFixed(1)}), abs(P.y + ${NODES[3][1].toFixed(1)})), dV = min(abs(P.x), min(abs(P.x - ${NODES[2][0].toFixed(1)}), abs(P.x + ${NODES[2][0].toFixed(1)})));
       bool inH = dH < 7.5 && abs(P.x) < 91.5, inV = dV < 7.5 && abs(P.y) < 55.5;
       float paint = 0.; vec3 pc = vec3(0.62);
       if (inH != inV) {

@@ -61,6 +61,17 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const n1 = sim.stats.shots; P.aim = 0; pad.shoot = true; run(sim, 1); pad.shoot = false;
   check('swap gives the rifle, which fires faster', P.weapon === 'rifle' && sim.stats.shots - n1 >= 6, `${P.weapon}, ${sim.stats.shots - n1} rounds in 1 s`);
 }
+{ // a world that reacts: an ambulance comes for someone knocked out cold; traffic honks and now and then crashes
+  const sim = await createSim(RAPIER); sim.mode = 'human';
+  const amb = sim.cars.find(c => c.medic), v = sim.peds.find(p => p.state === 'walk'), seen = {}, P = sim.player;
+  const put = () => { if (v.state !== 'down') { v.body.setTranslation({ x: P.x + 8, y: 0.2, z: P.z }, true); v.x = P.x + 8; v.z = P.z; } };
+  put(); v.hp = 1; P.aim = Math.PI / 2; sim.pad.shoot = true; run(sim, 1.5, put); sim.pad.shoot = false;   // one round east knocks them out cold
+  let closest = 1e9;
+  const got = until(sim, 90, () => { for (const e of sim.events) seen[e.type] = (seen[e.type] || 0) + 1; closest = Math.min(closest, Math.hypot(amb.x - v.x, amb.z - v.z)); return v.state !== 'down'; });
+  check('ambulance: drives to a person knocked out, treats them, they get up', seen.siren >= 2 && closest < 14 && v.hp === 40, `siren ${seen.siren}, came within ${closest.toFixed(1)} m, up after ${got.toFixed(1)} s`);
+  run(sim, 60, () => { for (const e of sim.events) seen[e.type] = (seen[e.type] || 0) + 1; });
+  check('traffic honks and crashes on its own in 150 s', seen.honk > 0 && seen.impact > 0, `honks ${seen.honk || 0}, impacts ${seen.impact || 0}, back home ${Math.hypot(amb.x - amb.medic.home.x, amb.z - amb.medic.home.z).toFixed(1)} m`);
+}
 { // grenades, barrels, burning cars: explosions throw people, wreck cars and set each other off
   const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk'), booms = [];
   const watch = () => { for (const e of sim.events) if (e.type === 'boom') booms.push(e); };

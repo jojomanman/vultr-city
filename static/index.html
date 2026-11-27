@@ -41,6 +41,7 @@
   button, select { font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; padding: 7px 12px; cursor: pointer; }
   button#mode { background: var(--pink); border-color: var(--pink); font-weight: 700; }
   select option { background: #12141a; }
+  #volume { width: 84px; vertical-align: middle; accent-color: var(--pink); }
   #fps { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
   #keys { left: 50%; transform: translateX(-50%); bottom: 18px; color: var(--dim); padding: 8px 14px; display: none; } #keys b { color: var(--ink); }
   #load { position: fixed; inset: 0; display: grid; place-items: center; background: #07080c; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); z-index: 5; }
@@ -91,9 +92,11 @@
   <button id="mode">Play yourself</button>
   <select id="model" title="Model that plays"></select>
   <select id="quality" title="Graphics quality"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select>
+  <button id="mute" title="Sound on or off (M)">Sound on</button>
+  <input id="volume" type="range" min="0" max="1" step="0.05" title="Volume" aria-label="Volume">
   <span id="fps"></span>
 </div>
-<div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · <b>G</b> grenade · drag to aim · sell stolen cars at the Chop shop</div>
+<div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · <b>G</b> grenade · drag to aim · sell stolen cars at the Chop shop · <b>M</b> sound</div>
 
 <div id="pads"><button data-b="swap">Swap</button><button data-b="throw">Nade</button><button data-b="enter">Car</button><button data-b="kick">Kick</button><button data-b="jump">Jump</button><button data-b="punch">Punch</button><span></span><span></span><button data-b="shoot">Shoot</button></div>
 

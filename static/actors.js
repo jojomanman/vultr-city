@@ -163,9 +163,14 @@ function carView(c, scene, glow) {
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0xfff0d0).multiplyScalar(0.55), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
   beam.layers.set(1); scene.add(beam);
   scene.add(g);
+  const bar = c.medic && [0xff2020, 0x2a5cff].map((hex, i) => {   // the ambulance's roof lights: dark until the siren is on, then they alternate
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.2), new THREE.MeshBasicMaterial({ color: 0x222222 }));
+    m.position.set((i ? -1 : 1) * 0.24, T.hy + T.cabin[1] * 2 - 0.03, T.cabin[3]); m.userData.hex = hex; g.add(m); return m;
+  });
   let gen = -1, dents = -1, wrecked = null;
   return () => {
     g.position.set(c.x, c.y, c.z); g.quaternion.copy(c.q);
+    if (bar) { const on = c.siren && c.damage < 1, k = Math.floor(performance.now() / 180) & 1; bar.forEach((m, i) => m.material.color.setHex(on && k === i ? m.userData.hex : 0x222222)); }
     if (gen !== c.gen) { gen = c.gen; dents = -1; paint.color.setHex(PAINT[c.color]); }
     if (wrecked !== c.damage >= 1) {   // burnt out: everything but the glass goes to soot
       wrecked = c.damage >= 1;

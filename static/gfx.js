@@ -265,7 +265,7 @@ export async function createGfx(canvas, sim) {
 
   setQuality('high'); moveCamera(10);
   return {
-    render, setQuality, get quality() { return name; }, get heading() { return camH + orbit; },
+    render, setQuality, get quality() { return name; }, get camera() { return camera; }, get heading() { return camH + orbit; },
     orbit(dx) { if (sim.mode === 'human' && sim.player.state !== 'driving') camH -= dx; else orbit -= dx; free = 1.5; },
     resize() { setQuality(name); },
     /* A fixed camera for stills (the screenshot runner uses it); photo() hands the camera back to the chase. */
