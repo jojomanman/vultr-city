@@ -20,6 +20,7 @@ export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-ro
 };
 const SUN = new THREE.Vector3(-0.45, 0.2, 0.87).normalize();   // low over the sea, south-west
 const SKY_TURN = -1.385;                                       // turns the HDRI so its sun sits on SUN
+const SKY_CAP = 2.2;                                          // sky radiance ceiling (scene units before backgroundIntensity)
 
 const Grade = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 } },
@@ -73,6 +74,12 @@ export async function createGfx(canvas, sim) {
   camera.layers.enable(1);
   const sky = await new RGBELoader().loadAsync('sky.hdr');
   sky.mapping = THREE.EquirectangularReflectionMapping;
+  // The sky round the sun is far brighter than anything else: uncapped, bloom turns the whole view white when the camera
+  // faces the sea. Scaled per pixel, not clipped per channel, so the capped sky keeps its sunset colour.
+  for (let px = sky.image.data, H = THREE.DataUtils, i = 0; i < px.length; i += 4) {
+    const r = H.fromHalfFloat(px[i]), g = H.fromHalfFloat(px[i + 1]), b = H.fromHalfFloat(px[i + 2]), k = SKY_CAP / Math.max(r, g, b);
+    if (k < 1) { px[i] = H.toHalfFloat(r * k); px[i + 1] = H.toHalfFloat(g * k); px[i + 2] = H.toHalfFloat(b * k); }
+  }
   scene.background = sky; scene.environment = sky;
   scene.backgroundRotation.y = scene.environmentRotation.y = SKY_TURN;
   // Dusk rather than full sunset light: the sky stays bright enough to read shapes, the neon and windows carry the street.

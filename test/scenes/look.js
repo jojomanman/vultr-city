@@ -9,6 +9,7 @@ module.exports = async (page, { shot, wait, sample }) => {
   await cam('street', () => CITY.gfx.photo([-60, 1.9, 45], [20, 4.5, 49], 55));
   await cam('avenue', () => CITY.gfx.photo([3, 2.2, -30], [1, 5, 60], 50));
   await cam('coast', () => CITY.gfx.photo([-20, 3.2, 58], [40, 12, 95], 55));
+  await cam('sunward', () => CITY.gfx.photo([60, 4, 50], [-40, 3, 52], 58));   // into the sun along the coast road: the hardest view for exposure
   await cam('above', () => CITY.gfx.photo([-125, 70, 125], [-5, 0, 0], 50));
   await sample('look');
 };
