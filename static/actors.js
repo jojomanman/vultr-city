@@ -72,7 +72,7 @@ function carView(c, scene, glow) {
   const T = c.T, G = CARS[isPolice(c) ? 'police' : c.type], g = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.0 });
   const tail = new THREE.MeshBasicMaterial({ color: 0xff1a12 });
-  const trim = new THREE.MeshPhysicalMaterial({ map: G.atlas, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+  const trim = new THREE.MeshPhysicalMaterial({ map: G.atlas, color: 0x8c8c8c, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
   const rubber = new THREE.MeshStandardMaterial({ map: G.atlas, roughness: 0.8 });
   const mats = [paint, MAT.glass, MAT.head, tail, trim], body = new THREE.Mesh(G.body.clone(), mats), base = G.body.attributes.position.array;
   body.castShadow = body.receiveShadow = true; g.add(body);
