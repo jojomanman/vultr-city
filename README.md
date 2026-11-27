@@ -11,6 +11,26 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
   all CC0, sources and the retarget in `ASSETS.md`), the renderer and effects.
 - `static/main.js`, `index.html`: loop, keyboard, HUD, the plan graph and the three AI loops (plan, decide, control).
 - `app.py`, `driver.py`: backend that holds the Vultr key, makes the three model calls and bounds the spend.
+- `server/world.mjs`: the one shared city for multiplayer: the same `sim.js` in node with every visitor as a player
+  (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`). Not wired to the page yet, see below.
+
+State 27 Nov 18:15 (round 5, live = master ca6d030):
+- Live: gun held in the hand, 37 people with roles and reactions, touch controls (left stick, right-half look, buttons;
+  `test/scenes/touch.js` walks 12 m and holds Punch with real touches at 844x390), one tick per 60 Hz frame.
+- Jev no longer runs on Jonas's PC (his word 17:51; tunnels and llama-server stopped). The page's controller is the
+  Vultr flash fallback with the round-4 JSON inputs, HUD "<model> (Jev offline)". The Jev paragraph below is history.
+- Multiplayer, built so far: the sim takes any number of players, each with their own pad (`sim.players`, tests in
+  `sim.test.mjs`), and `server/world.mjs` steps it at 60 Hz, reads `{t:'join'|'leave'|'pad'}` lines on stdin and prints
+  a `{t:'snap'}` line 20 times a second. `node server/world.mjs load 50` on the VM (4 cores): tick p50 4.3 ms, p99 9.3 ms
+  of 16.7 ms, 161 MB; a snapshot is 6.3 kB as JSON, so 50 players = 51 Mbit/s out at 20 Hz: needs a compact or
+  nearby-only snapshot before the event. Missing: the WebSocket in app.py, the browser as a mirror of the snapshots
+  (interpolated), auto name and instant join, caps, reconnect, per-player cash and stats (one shared `sim.cash` today),
+  `MemoryMax` (300M) raised for node, a 50-socket load test.
+- Controller on Vultr with 5 analog bars: branch `r5-bars` (driver.py prompt, examples, grammar, `read_inputs`;
+  `test/jev_bench.py`, `test/pipeline_bench.py`). Not on master: app.py, main.js and sim.js there still speak the old
+  inputs. Measured 18:09 with deepseek-v4.1-flash: one call 0.6 s; 8 in flight, one sent every 100 ms = 9.0 decisions/s
+  arriving, each 0.6 s old, no errors; 20 requests/s = HTTP 429 on most. So the whole key carries about 10 calls/s:
+  many AI characters need one call that answers for several of them.
 
 Who does what (Jonas 27 Nov: no autodrive, native controls only, the Jev model on the controls; plans on three levels):
 the Vultr vision model writes only plan text (`api/plan`: L1 goal + motive, lives about 60 s, and L2 steps, 3 to 5;
@@ -51,5 +71,5 @@ Tests: `node test/sim.test.mjs` and `.venv/bin/python test/app_test.py`.
 Browser runs need a GPU, so they happen on crib-pc (copy `test/shoot.js` and `test/scenes/` to `C:\ai\city`):
 `node shoot.js <url> out\<name> 1920x1080 scenes\play.js [video]`; `play.js` = the model plays 80 s, `look.js` = fixed
 stills, `first.js` = smoke run, `boom.js` = a human on the keys blows up a car and the fuel barrels (run it with
-`?human=1`), `r4brain.js` = 60 s model only with samples, `r4merged.js` = park, plaza and street stills, `r4live.js` = a HUD still. URL: `?q=low|medium|high|ultra`, `?human=1`. `shots/` holds the judged clip and stills.
+`?human=1`), `r4brain.js` = 60 s model only with samples, `r4merged.js` = park, plaza and street stills, `r4live.js` = a HUD still. `touch.js` = a phone with real touches (run at 844x390 and 390x844), `r5gun.js` = gun stills, `watch.js` = a long model-only trace. URL: `?q=low|medium|high|ultra`, `?human=1`. `shots/` holds the judged clip and stills.
 Sky: Poly Haven `belfast_sunset_puresky` (CC0). three.js and Rapier are vendored under `static/vendor`.
