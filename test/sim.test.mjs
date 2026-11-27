@@ -202,4 +202,47 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   sim.leave('a'); run(sim, 0.5);
   check('leaving removes the player and the world runs on', sim.players.length === 1 && sim.players[0] === b);
 }
+{ // toys: weapon stands, shotgun, SMG ammo, rocket, sticky bomb on a car, ramp stunt, rocket car, launch pads
+  const { STANDS, RAMPS, PADS } = await import('../static/toys.js');
+  const sim = await createSim(RAPIER); sim.mode = 'human';
+  const P = sim.player, pad = sim.pad, tap = (b, n = 1) => { pad[b] = true; run(sim, n / 60); pad[b] = false; sim.step(); };
+  const put = (o, x, z) => { o.body.setTranslation({ x, y: groundH(x, z) + 0.05, z }, true); o.body.setLinvel({ x: 0, y: 0, z: 0 }, true); sim.step(); };
+  const face = h => { P.aim = P.h = h; };
+  const st = STANDS.find(s => s.kind === 'shotgun'); put(P, st.x, st.z); run(sim, 0.2);
+  check('stand gives the shotgun with 16 shells and puts it in the hand', P.weapon === 'shotgun' && P.ammo.shotgun === 16 && sim.stands.find(s => s.id === st.id).back > 0, `${P.weapon} ${P.ammo.shotgun}`);
+  const v = sim.peds.find(p => p.state === 'walk'); put(P, 0, -20); put(v, 0, -16); v.state = 'idle'; face(0);
+  let shots = 0; const hp0 = v.hp; pad.shoot = true; run(sim, 1 / 60, () => { shots += sim.events.filter(e => e.type === 'shot').length; }); pad.shoot = false;
+  check('one shotgun blast = 8 pellets, a person at 4 m goes down', shots === 8 && (v.rag || v.hp < hp0 - 60), `pellets ${shots}, hp ${hp0.toFixed(0)} -> ${v.hp.toFixed(0)}`);
+  P.guns.add('smg'); P.ammo.smg = 3; pad.pick = 'smg'; sim.step();
+  check('wheel pick puts a carried gun in the hand', P.weapon === 'smg');
+  face(Math.PI); pad.shoot = true; run(sim, 0.5); pad.shoot = false; pad.pick = ''; sim.step();
+  check('an empty SMG is dropped for the pistol', P.weapon === 'pistol' && !P.guns.has('smg'), `${P.weapon}`);
+  P.guns.add('rocket'); P.ammo.rocket = 5; pad.pick = 'rocket'; sim.step(); put(P, 0, 30); face(Math.PI);
+  const b0 = sim.stats.booms; let at = null; pad.shoot = true; sim.step(); pad.shoot = false;
+  run(sim, 2.6, () => { const e = sim.events.find(e => e.type === 'boom'); if (e) { at = e; return false; } });
+  check('rocket flies and goes off on what it meets', sim.stats.booms > b0 && at && P.z - at.z > 3, at ? `boom ${(P.z - at.z).toFixed(1)} m ahead` : 'no boom');
+  pad.pick = 'sticky'; sim.step(); P.stickies = 2; P.throwable = 'sticky';
+  const c = sim.cars[1]; put(P, c.x, c.z - 4.5); face(0); run(sim, 0.3);
+  tap('throw'); run(sim, 1.5);
+  const s = sim.stickies[0];
+  check('sticky bomb sticks to the car it lands on', s && s.on && s.on.car === c, s ? JSON.stringify(Object.keys(s.on || {})) : 'none');
+  put(P, c.x, c.z - 20); tap('det'); run(sim, 0.3);
+  check('H sets it off: the car is wrecked', sim.stickies.length === 0 && c.damage > 0.6, `damage ${c.damage.toFixed(2)}`);
+  // ramp: the rocket car 30 m before the shoulder kicker on South St, at 20 m/s, flat out
+  const rc = sim.cars.find(o => o.toy === 'rocket'); put(P, rc.x + 1.6 * Math.cos(rc.h), rc.z - 1.6 * Math.sin(rc.h)); tap('enter'); run(sim, 1.2);
+  check('rocket car can be entered', P.car === rc && P.state === 'driving', P.state);
+  const r = RAMPS[2], q = { x: 0, y: Math.sin(r.h / 2), z: 0, w: Math.cos(r.h / 2) }, sx = r.x - Math.sin(r.h) * 30, sz = r.z - Math.cos(r.h) * 30;
+  rc.body.setTranslation({ x: sx, y: 0.6, z: sz }, true); rc.body.setRotation(q, true); rc.body.setLinvel({ x: Math.sin(r.h) * 20, y: 0, z: Math.cos(r.h) * 20 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  let slow = false, top = 0; pad.throttle = 1; run(sim, 5, () => { slow ||= !!P.stunt?.slow; top = Math.max(top, rc.y); }); pad.throttle = 0;
+  check('ramp jump scores a stunt and asks for slow motion', sim.stats.stunts >= 1 && P.score > 0 && slow, `stunts ${sim.stats.stunts}, score ${P.score}, top ${top.toFixed(1)} m, slow ${slow}`);
+  rc.body.setTranslation({ x: -84 + 1.9, y: 0.6, z: 20 }, true); rc.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); rc.body.setLinvel({ x: 0, y: 0, z: 5 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true); run(sim, 0.5);
+  pad.shoot = true; run(sim, 1.2); pad.shoot = false;
+  check('fire in the rocket car boosts it', rc.speed > 18, `${(rc.speed * 3.6).toFixed(0)} km/h after 1.2 s`);
+  pad.brake = 1; run(sim, 3); pad.brake = 0; const y0 = rc.y; top = 0; tap('punch'); run(sim, 1.5, () => { top = Math.max(top, rc.y); });
+  check('punch in the rocket car hops it', top - y0 > 2.5, `+${(top - y0).toFixed(1)} m`);
+  const pd = PADS[0], w = sim.peds.find(p => p.state === 'walk' && !p.rag); put(w, pd.x, pd.z); top = 0; run(sim, 2, () => { top = Math.max(top, w.y); });
+  check('launch pad throws a person up as a ragdoll', top > 6, `peak ${top.toFixed(1)} m`);
+  check('snapshot carries the toys', (({ toys }) => toys && toys.stands.length === STANDS.length && JSON.stringify(toys).length < 2000)(sim.snapshot()));
+}
+
 process.exit(failed ? 1 : 0);

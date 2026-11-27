@@ -8,12 +8,13 @@
 import RAPIER from './vendor/rapier.es.js';
 import { createSim, NODES, EDGES, ROAD_HW, RAIL_Z, PLACES } from './sim.js';
 import { createGfx } from './gfx.js';
+import { SLOTS } from './toys.js';
 
 const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
 const sim = await createSim(RAPIER), canvas = $('game'), gfx = await createGfx(canvas, sim);
 const session = Math.random().toString(36).slice(2, 12);
-const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false });
+const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false, det: false, pick: '' });
 const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 /* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
@@ -150,9 +151,31 @@ const keys = new Set(), pad = sim.pad, wrap = a => Math.atan2(Math.sin(a), Math.
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT') return;
   keys.add(e.code);
-  if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
+  if (e.code === 'Tab' && !wheel.open) { wheel.open = true; wheel.x = wheel.y = 0; drawWheel(); }
 });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keyup', e => {
+  keys.delete(e.code);
+  if (e.code === 'Tab' && wheel.open) { wheel.open = false; wheel.pick = SLOTS[wheel.at]; wheel.until = performance.now() + TAP_MS; drawWheel(); }
+});
+/* Weapon wheel: hold Tab, push the mouse toward a slot, let go; or 1-8 straight away. A pick sits on the pad for a tap only,
+   so the same slot can be picked again after Q swapped away from it. */
+const wheel = { open: false, x: 0, y: 0, at: 1, pick: '', until: 0 };
+addEventListener('mousemove', e => {
+  if (!wheel.open) return;
+  wheel.x += e.movementX; wheel.y += e.movementY;
+  if (Math.hypot(wheel.x, wheel.y) > 30) { wheel.at = Math.round(Math.atan2(wheel.x, -wheel.y) / (Math.PI / 4) + 8) % 8; drawWheel(); }
+});
+function drawWheel() {
+  const el = $('wheel'), P = sim.player;
+  el.hidden = !wheel.open;
+  if (!wheel.open) return;
+  el.innerHTML = SLOTS.map((n, i) => {
+    const has = n === 'fists' || P.guns.has(n) || (n === 'grenade' ? P.grenades : n === 'sticky' ? P.stickies : 0) > 0, a = i * Math.PI / 4;
+    const left = n === 'grenade' ? P.grenades : n === 'sticky' ? P.stickies : P.ammo[n];
+    return `<span class="${i === wheel.at ? 'on' : ''}${has ? '' : ' none'}" style="left:${50 + 38 * Math.sin(a)}%;top:${50 - 38 * Math.cos(a)}%">${i + 1} ${n}${left != null ? `<small> ${left}</small>` : ''}</span>`;
+  }).join('');
+}
 addEventListener('blur', () => { keys.clear(); touch.held.clear(); });
 /* Touch: a floating stick on the left, a drag on the right half orbits the camera, buttons under the right thumb. Each finger is
    its own pointerId, so steering, shooting and looking around work at once. They write `touch`; input() folds it into the same pad. */
@@ -200,6 +223,9 @@ function input() {
   pad.run = !!(k('ShiftLeft') || k('ShiftRight')) || Math.hypot(touch.fw, touch.rt) > 0.8;   // the stick runs when pushed near its rim
   pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = b('Space', 'jump');   // Space: handbrake in a car, jump on foot
   pad.enter = b('KeyF', 'enter'); pad.punch = b('KeyJ', 'punch'); pad.kick = b('KeyK', 'kick'); pad.shoot = b('KeyL', 'shoot'); pad.swap = b('KeyQ', 'swap'); pad.throw = b('KeyG', 'throw');
+  pad.det = b('KeyH', 'det');
+  const digit = SLOTS.findIndex((_, i) => keys.has('Digit' + (i + 1)));
+  pad.pick = digit >= 0 ? SLOTS[digit] : performance.now() < wheel.until ? wheel.pick : '';
   pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * 6));   // the gun follows the camera you drag
 }
 $('mode').onclick = () => {
@@ -218,7 +244,7 @@ const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', 
 function padText() {
   const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), i = sim.mode === 'ai' && AI.ctl.inputs;
   if (i) return ('steer' in i ? `throttle ${i.throttle}  brake ${i.brake}  steer ${i.steer}` : `move [${i.move}]  yaw ${i.yaw}`) + `  [${i.buttons.join(' ')}]`;
-  const held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
+  const held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'det', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
   if (sim.player.state === 'driving') return `throttle ${n(pad.throttle)}  brake ${n(pad.brake)}  steer ${n(pad.steer)}  ${held}`;
   return `stick ${n(pad.mx)},${n(pad.mz)}${pad.run ? ' run' : ''}  aim ${n(pad.look)}  ${held}`;
 }
@@ -258,7 +284,7 @@ function hud() {
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
   $('hp').firstElementChild.style.width = Math.max(0, P.hp) + '%';
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
-  $('tally').innerHTML = `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
+  $('tally').innerHTML = `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.weapon || 'fists'}</b>${P.ammo[P.weapon] != null ? ` ${P.ammo[P.weapon]}` : ''} · <b>${P.grenades}</b> grenades${P.stickies ? ` · <b>${P.stickies}</b> sticky (${P.throwable === 'sticky' ? 'on G' : '8 picks'})` : ''}${P.score ? ` · stunts <b>${P.score}</b>` : ''}${P.car?.toy ? ' · <b>L</b> rocket boost, <b>J</b> spring hop' : ''}`;
   $('who').textContent = AI.scripted ? 'A script' : c.by || 'The controller';
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
@@ -279,13 +305,14 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000), events = []; last = now;
   if (sim.mode === 'human') input();
-  acc += Math.abs(dt - DT) < 0.004 ? DT : dt;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
+  const scale = sim.player.stunt?.slow ? 0.3 : 1;   // a ramp jump plays in slow motion; only this page's clock, the shared world never slows
+  acc += (Math.abs(dt - DT) < 0.004 ? DT : dt) * scale;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
   for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
     sim.step(); events.push(...sim.events);
   }
   if (acc > DT * 4) acc = 0;
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
-  gfx.render(dt);
+  gfx.render(dt * scale);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
   if (now - hudAt > 120) { hudAt = now; hud(); }
   frames++;

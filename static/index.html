@@ -19,6 +19,8 @@
   #hp { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); margin: 6px 0 8px; overflow: hidden; }
   #hp i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), #ffb020); }
   #tally { color: var(--dim); } #tally b { color: var(--ink); }
+  #wheel { position: fixed; left: 50%; top: 50%; width: 340px; height: 340px; margin: -170px; border-radius: 50%; background: rgba(7, 8, 12, .55); backdrop-filter: blur(6px); pointer-events: none; }
+  #wheel span { position: absolute; transform: translate(-50%, -50%); padding: 6px 10px; border-radius: 6px; color: var(--ink); white-space: nowrap; } #wheel span.on { background: var(--cyan); color: #07080c; } #wheel span.none { opacity: .35; }
   #speed { font-size: 22px; font-weight: 700; } #speed small { font-size: 11px; color: var(--dim); font-weight: 400; }
   #ai { right: 18px; top: 18px; width: 348px; max-height: calc(100% - 36px); overflow: hidden; }
   #ai h1 { margin: 0 0 2px; font-size: 15px; font-weight: 700; } #ai h1 span { color: var(--cyan); }
@@ -81,6 +83,7 @@
   <div id="graph"></div>
   <div class="label hide-s">What happened</div>
   <ul id="feed"></ul>
+<div id="wheel" hidden></div>
 </div>
 
 <div class="card" id="bar">
@@ -89,9 +92,9 @@
   <select id="quality" title="Graphics quality"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select>
   <span id="fps"></span>
 </div>
-<div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · <b>G</b> grenade · drag to aim · sell stolen cars at the Chop shop</div>
+<div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>Tab</b> or <b>1-8</b> weapon wheel · <b>L</b> shoot · <b>G</b> throw · <b>H</b> set off sticky bombs · drag to aim · sell stolen cars at the Chop shop</div>
 
-<div id="pads"><button data-b="swap">Swap</button><button data-b="throw">Nade</button><button data-b="enter">Car</button><button data-b="kick">Kick</button><button data-b="jump">Jump</button><button data-b="punch">Punch</button><span></span><span></span><button data-b="shoot">Shoot</button></div>
+<div id="pads"><button data-b="swap">Swap</button><button data-b="throw">Nade</button><button data-b="enter">Car</button><button data-b="kick">Kick</button><button data-b="jump">Jump</button><button data-b="punch">Punch</button><button data-b="det">Boom</button><span></span><button data-b="shoot">Shoot</button></div>
 
 <script type="module" src="main.js"></script>
 </body>
