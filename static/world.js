@@ -38,7 +38,7 @@ function groundMaterial(U, park) {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vWp; uniform sampler2D uRefl; uniform mat4 uReflM; uniform float uWet; float gPuddle, gMirror;${NOISE}`)
+      varying vec3 vWp; uniform sampler2D uRefl; uniform mat4 uReflM; uniform float uWet; float gPuddle, gMirror, gSandWet;${NOISE}`)
       .replace('#include <color_fragment>', /* glsl */`
       vec2 P = vWp.xz;
       float grain = vn(P * 38.0), blot = fbm(P * 0.35);
@@ -69,11 +69,15 @@ function groundMaterial(U, park) {
       float lawn = step(${park.x0}., P.x) * step(P.x, ${park.x1}.) * step(${park.z0}., P.y) * step(P.y, ${park.z1}.) * step(0.05, vWp.y);
       float path = max(step(abs(P.x - ${(park.x0 + park.x1) / 2}.), 1.3), step(abs(P.y), 1.3)) * step(abs(P.x - ${(park.x0 + park.x1) / 2}.) + abs(P.y), 40.);
       col = mix(col, vec3(0.04, 0.12, 0.05) * (0.6 + 0.8 * grain) * (0.7 + 0.6 * blot), lawn * (1. - path));
-      col = mix(col, vec3(0.5, 0.4, 0.28) * (0.75 + 0.5 * grain), sand);
+      // sand: wind ripples and soft drifts instead of per-metre grain (which read as carpet), dark and glossy where the sea wets it
+      float ripple = 0.93 + 0.07 * sin(P.x * 2.1 + P.y * 0.6 + fbm(P * 0.3) * 9.);
+      gSandWet = smoothstep(${(RAIL_Z + 8.5).toFixed(1)}, ${(RAIL_Z + 11.5).toFixed(1)}, P.y) * sand;
+      vec3 sandC = vec3(0.55, 0.45, 0.32) * (0.92 + 0.08 * grain) * (0.8 + 0.3 * fbm(P * 0.45)) * ripple;
+      col = mix(col, sandC * mix(1.0, 0.45, gSandWet), sand);
       gPuddle = smoothstep(0.50, 0.66, fbm(P * 0.17 + 3.)) * (1. - sand) * uWet;
       gMirror = (1. - sand) * mix(0.2, 1.0, gPuddle) * mix(1.0, 0.3, side) * uWet;   // damp asphalt glints, only puddles mirror
       diffuseColor.rgb = col * mix(1.0, 0.55, gPuddle);`)
-      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.42, 0.62, side), 0.06, gPuddle); roughnessFactor = mix(roughnessFactor, 0.95, sand);`)
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.42, 0.62, side), 0.06, gPuddle); roughnessFactor = mix(roughnessFactor, mix(0.95, 0.25, gSandWet), sand);`)
       .replace('#include <opaque_fragment>', /* glsl */`
       vec4 rc = uReflM * vec4(vWp.x, 0.0, vWp.z, 1.0);
       vec2 ruv = rc.xy / rc.w + (vec2(vn(vWp.xz * 31.), vn(vWp.xz * 31. + 5.)) - 0.5) * 0.014 * (1. - gPuddle);
@@ -135,7 +139,7 @@ function facadeMaterial() {
         gEmis *= gGlass;
         diffuseColor.rgb = mix(wall, vec3(0.012, 0.016, 0.022), gGlass);
       }`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.07, gGlass);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 0.12, gGlass);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(0.0, 0.92, gGlass * step(dot(gEmis, vec3(1.)), 0.01));')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = gEmis * 1.6;');
   };
