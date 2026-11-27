@@ -14,16 +14,16 @@ const RAYS = ['ahead', 'ahead-right', 'right', 'behind-right', 'behind', 'behind
 const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
 
-/* Nearest point on a street (the edges are axis-aligned segments between two nodes) and which edge it lies on. */
-function onStreet(x, z) {
-  let best = null;
-  EDGES.forEach(([a, b], i) => {
+/* Nearest point on a street (the edges are axis-aligned segments between two nodes) that can be walked to straight, and
+   which edge it lies on. Only the nearest, as before, sent the AI at the street on the far side of the block it stood
+   behind, through the building (Jonas 19:16). */
+function onStreet(x, z, see) {
+  const pts = EDGES.map(([a, b], i) => {
     const [ax, az] = NODES[a], [bx, bz] = NODES[b];
     const px = Math.max(Math.min(ax, bx), Math.min(Math.max(ax, bx), x)), pz = Math.max(Math.min(az, bz), Math.min(Math.max(az, bz), z));
-    const d = hyp(px - x, pz - z);
-    if (!best || d < best.d) best = { x: px, z: pz, d, edge: i };
-  });
-  return best;
+    return { x: px, z: pz, d: hyp(px - x, pz - z), edge: i };
+  }).sort((a, b) => a.d - b.d);
+  return pts.find(p => see(x, z, p.x, p.z)) || pts[0];
 }
 
 /* Distance along the unit direction (dx, dz) from (x, z) to the solid s grown by pad: 0 from inside, Infinity if it misses.
@@ -41,15 +41,23 @@ function hit(s, x, z, dx, dz, pad = 0) {
   return t0 <= t1 ? t0 : Infinity;
 }
 const inside = (s, x, z, pad) => hit(s, x, z, 1, 0, pad) === 0;
-/* Nothing in the way of a body of radius pad going from a to b (solids it already touches at a do not count, or a
-   character standing at a wall could never leave it). */
-const clear = (sol, ax, az, bx, bz, pad) => { const L = hyp(bx - ax, bz - az) || 1e-9; return sol.every(s => { const t = hit(s, ax, az, (bx - ax) / L, (bz - az) / L, pad); return t === 0 || t >= L; }); };
+/* Nothing in the way of a body of radius pad going from a to b. A solid a already stands within pad of is tested bare, so a
+   character pressed to a wall can leave it but not walk through it. */
+const clear = (sol, ax, az, bx, bz, pad) => {
+  const L = hyp(bx - ax, bz - az) || 1e-9, dx = (bx - ax) / L, dz = (bz - az) / L;
+  return sol.every(s => { let t = hit(s, ax, az, dx, dz, pad); if (t === 0) t = hit(s, ax, az, dx, dz); return t === 0 || t >= L; });
+};
 
 /* A* on a grid (cell m) from o to p over the solids grown by pad, then string-pulled to the corners it turns at: the way
-   round a tree or a parked car that the street route does not see. [] when the straight line is clear or no way exists. */
+   round a tree or a parked car that the street route does not see. [] when the straight line is clear or no way exists.
+   The grid spans the two points plus a margin; a long block needs the wider one to get round its end. */
 function detour(sol, o, p, pad, cell) {
   if (clear(sol, o.x, o.z, p.x, p.z, pad)) return [];
-  const x0 = Math.min(o.x, p.x) - 8, z0 = Math.min(o.z, p.z) - 8, nx = Math.ceil((Math.max(o.x, p.x) + 8 - x0) / cell), nz = Math.ceil((Math.max(o.z, p.z) + 8 - z0) / cell);
+  for (const m of [8, 24]) { const way = grid(sol, o, p, pad, cell, m); if (way.length) return way; }
+  return [];
+}
+function grid(sol, o, p, pad, cell, m) {
+  const x0 = Math.min(o.x, p.x) - m, z0 = Math.min(o.z, p.z) - m, nx = Math.ceil((Math.max(o.x, p.x) + m - x0) / cell), nz = Math.ceil((Math.max(o.z, p.z) + m - z0) / cell);
   const at = (x, z) => Math.floor((x - x0) / cell) + Math.floor((z - z0) / cell) * nx, cx = i => x0 + (i % nx + 0.5) * cell, cz = i => z0 + ((i / nx | 0) + 0.5) * cell;
   const wall = new Uint8Array(nx * nz);
   for (const s of sol) {   // mark only the cells under each solid's grown bounding box
@@ -59,6 +67,7 @@ function detour(sol, o, p, pad, cell) {
   }
   const S = at(o.x, o.z), E = at(p.x, p.z), g = new Float32Array(nx * nz).fill(Infinity), from = new Int32Array(nx * nz).fill(-1);
   if (wall[E]) return [];
+  for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const c = S + i + j * nx; if (wall[c] && sol.every(s => !inside(s, cx(c), cz(c), 0))) wall[c] = 0; }
   wall[S] = 0; g[S] = 0;
   const heap = [[0, S]], push = e => { heap.push(e); for (let i = heap.length - 1; i && heap[i - 1 >> 1][0] > heap[i][0]; i = i - 1 >> 1) [heap[i], heap[i - 1 >> 1]] = [heap[i - 1 >> 1], heap[i]]; };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
@@ -89,8 +98,8 @@ function detour(sol, o, p, pad, cell) {
 
 export function createEgo(sim) {
   const hist = [], trail = [];   // hist: { t, x, z, h, dist } every SAMPLE_S over LOOP_S; trail = the last HIST_S of it
-  const ego = { stuck: 0, loop: false, stuckTotal: 0, loops: 0, target: null, route: [], dist: null, closing: false, inputs: [], solids: [], rays: RAYS.map(() => VIEW_R), view: VIEW_R, blocked: null };
-  let lastBest = Infinity, lastKey = '', loopOn = false;
+  const ego = { stuck: 0, loop: false, stuckTotal: 0, loops: 0, target: null, route: [], dist: null, closing: false, inputs: [], noProgress: 0, solids: [], rays: RAYS.map(() => VIEW_R), view: VIEW_R, blocked: null };
+  let lastBest = Infinity, lastKey = '', loopOn = false, best = Infinity, bestAt = 0;
 
   const body = () => { const P = sim.player, c = P.state === 'driving' ? P.car : null; return { P, c, o: c || P, h: c ? c.h : P.aim }; };
   const rel = (x, z, B = body()) => { const dx = x - B.o.x, dz = z - B.o.z, ch = Math.cos(B.h), sh = Math.sin(B.h); return { r: -dx * ch + dz * sh, f: dx * sh + dz * ch }; };
@@ -142,10 +151,13 @@ export function createEgo(sim) {
     const o = t.car || t.ped || t.barrel;
     return { key, kind: t.kind, x: o.x, z: o.z, o };
   }
-  /* Street graph from here to the goal: Dijkstra over the six crossings plus the two street points, then string-pulled. */
-  function route(o, g) {
-    if (sim.clearLine(o.x, o.z, g.x, g.z)) return [g];
-    const s = onStreet(o.x, o.z), e = onStreet(g.x, g.z), pts = [...NODES.map(([x, z]) => ({ x, z })), s, e], S = NODES.length, E = S + 1;
+  /* Street graph from here to the goal: Dijkstra over the six crossings plus the two street points, then string-pulled.
+     What can be seen from here keeps sim.clearLine's 0.7 m shoulder, but a block the body already stands inside the shoulder
+     of is tested bare (clear()): pressed to a wall, sim.clearLine could see nothing at all. */
+  function route(o, g, walls) {
+    const see = (ax, az, bx, bz) => clear(walls, ax, az, bx, bz, 0.7);
+    if (see(o.x, o.z, g.x, g.z)) return [g];
+    const s = onStreet(o.x, o.z, see), e = onStreet(g.x, g.z, sim.clearLine), pts = [...NODES.map(([x, z]) => ({ x, z })), s, e], S = NODES.length, E = S + 1;
     const links = pts.map(() => []), link = (a, b) => { const d = hyp(pts[a].x - pts[b].x, pts[a].z - pts[b].z); links[a].push([b, d]); links[b].push([a, d]); };
     EDGES.forEach(([a, b], i) => { link(a, b); if (s.edge === i) { link(S, a); link(S, b); } if (e.edge === i) { link(E, a); link(E, b); } });
     if (s.edge === e.edge) link(S, E);
@@ -160,7 +172,7 @@ export function createEgo(sim) {
     for (let v = E; v !== undefined && v !== S; v = prev[v]) path.unshift(pts[v]);
     path.unshift(s); path.push(g);
     let i = 0;   // skip every waypoint that can already be seen past
-    while (i < path.length - 1 && sim.clearLine(o.x, o.z, path[i + 1].x, path[i + 1].z)) i++;
+    while (i < path.length - 1 && see(o.x, o.z, path[i + 1].x, path[i + 1].z)) i++;
     return path.slice(i);
   }
   const length = (o, pts) => pts.reduce((a, p, i) => a + hyp(p.x - (i ? pts[i - 1].x : o.x), p.z - (i ? pts[i - 1].z : o.z)), 0);
@@ -171,19 +183,24 @@ export function createEgo(sim) {
     if (hist.length && t - hist[hist.length - 1].t < SAMPLE_S) return;
     const g = goal(key, B.c), sol = solids(B), R = viewR(B);
     ego.solids = sol;
-    ego.target = g; ego.route = g ? route(B.o, g) : [];
-    if (ego.route.length) {   // the first leg round what stands in it, at most DETOUR_M ahead
+    ego.target = g; ego.route = g ? route(B.o, g, sol.filter(s => s.kind === 'building')) : [];
+    const pad = B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, cell = B.c ? 1 : 0.5, local = sol.filter(s => (!g || s.o !== g.o) && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30);
+    const round = g && ego.route.length > 1 && hyp(g.x - B.o.x, g.z - B.o.z) < DETOUR_M ? detour(local, B.o, g, pad, cell) : [];
+    if (round.length) ego.route = round;   // a goal just behind a block: round its corner, not out to a street and back
+    else if (ego.route.length) {   // the first leg round what stands in it, at most DETOUR_M ahead
       const p = ego.route[0], L = hyp(p.x - B.o.x, p.z - B.o.z), k = Math.min(1, DETOUR_M / (L || 1)), q = k < 1 ? { x: B.o.x + (p.x - B.o.x) * k, z: B.o.z + (p.z - B.o.z) * k } : p;
-      const round = detour(sol.filter(s => s.o !== g.o && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30), B.o, q, B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, B.c ? 1 : 0.5);
-      if (round.length) ego.route = [...(q === p ? round.slice(0, -1) : round), ...ego.route];
+      const leg = detour(local, B.o, q, pad, cell);
+      if (leg.length) ego.route = [...(q === p ? leg.slice(0, -1) : leg), ...ego.route];
     }
     ego.dist = g ? length(B.o, ego.route) : null;
     const seen = cast(B, sol.filter(s => hyp(s.x - B.o.x, s.z - B.o.z) < R + 25), R);
     ego.rays = seen.rays; ego.view = R;
-    if (key !== lastKey) { lastKey = key; lastBest = Infinity; ego.stuck = 0; }
+    if (key !== lastKey) { lastKey = key; lastBest = best = Infinity; bestAt = t; ego.stuck = 0; }
     /* STUCK = not getting nearer AND not moving: chasing a jogger who keeps the gap is not stuck, a wall is. */
     const arrived = ego.dist !== null && hyp(g.x - B.o.x, g.z - B.o.z) < reach, sec = hist.find(p => t - p.t <= 1.05);
     const still = !sec || hyp(B.o.x - sec.x, B.o.z - sec.z) < 0.4;
+    if (ego.dist === null || arrived || ego.dist < best - 0.5) { best = ego.dist ?? Infinity; bestAt = t; }
+    ego.noProgress = t - bestAt;   // main.js gives the step up at 10 s
     if (ego.dist === null || arrived || ego.dist < lastBest - 0.5 || !still) { lastBest = Math.min(lastBest, ego.dist ?? Infinity); ego.stuck = 0; }
     else { ego.stuck += SAMPLE_S; ego.stuckTotal += SAMPLE_S; }
     hist.push({ t, x: B.o.x, z: B.o.z, h: B.h, dist: ego.dist });

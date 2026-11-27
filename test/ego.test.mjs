@@ -113,4 +113,16 @@ const hold = (sim, x, z, run) => { const P = sim.player, d = Math.hypot(x - P.x,
   const k = 320 / 2 / 5, sq = fills.find(p => p.length === 4 && Math.abs(Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) / k - 0.5) < 0.02);
   check('map: a tree trunk drawn as its 0.5 m collider box', !!sq);
 }
+{ // behind a block (Jonas 19:16): the way starts at a street it can walk to, not the nearest one through the building
+  const sim = await createSim(RAPIER), ego = createEgo(sim), P = sim.player; sim.mode = 'human';
+  put(sim, 25.85, 0); ego.track('noodle_bar');   // pressed to the east wall of the noodle bar's block, its door is on the west side
+  const r = ego.route[0];
+  const through = (a, b) => [...Array(50).keys()].some(i => sim.map.buildings.some(B => Math.abs(a.x + (b.x - a.x) * i / 49 - B.x) < B.w / 2 && Math.abs(a.z + (b.z - a.z) * i / 49 - B.z) < B.d / 2));
+  const legs = [{ x: P.x, z: P.z }, ...ego.route];
+  check('behind a building: round the corner of the block, no leg through it, under 45 m', legs.slice(1).every((q, i) => !through(legs[i], q)) && ego.dist < 45, `${Math.round(ego.dist)} m ` + JSON.stringify(ego.route.map(q => [+q.x.toFixed(1), +q.z.toFixed(1)])));
+  run(sim, ego, 'noodle_bar', 11);
+  check('standing still 11 s: no-progress clock past the 10 s give-up', ego.noProgress >= 10, ego.noProgress);
+  const e2 = createEgo(sim); run(sim, e2, 'noodle_bar', 1, () => hold(sim, r.x, r.z, true));
+  check('walking the route: the clock stays near 0', e2.noProgress < 1, e2.noProgress);
+}
 process.exit(failed ? 1 : 0);
