@@ -6,10 +6,11 @@
    api/decide: L3 intent + a verdict on the active step) say in words what to get done, never how to move. Nothing
    in this file computes a stick value from a bearing: a wrong answer walks into a wall. */
 import RAPIER from './vendor/rapier.es.js';
-import { createSim, NODES, EDGES, ROAD_HW, RAIL_Z, PLACES } from './sim.js';
+import { createSim } from './sim.js';
+import { createEgo } from './ego.js';
 import { createGfx } from './gfx.js';
 
-const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, MAP = 320, TURN_GAIN = 0.5, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
 
 // ---- the shared city ----
@@ -67,46 +68,23 @@ function tell(now) {
   net.ws.send(p); net.sent = p; net.sentAt = now;
 }
 if (net.on) { net.sim = sim; roster(); sim.player = sim.players.find(q => q.id === net.id); sim.pad = sim.player.pad; }
-const gfx = await createGfx(canvas, sim);
+const gfx = await createGfx(canvas, sim), ego = createEgo(sim);
 const session = Math.random().toString(36).slice(2, 12);
 const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false });
 const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 /* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
-const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
+const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, stepAt: 0, done: 0, lost: 0, decides: 0, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
   ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
-window.CITY = { sim, gfx, AI, net };   // the browser test on crib-pc reads state through this
+window.CITY = { sim, gfx, AI, net, ego };   // the browser test on crib-pc reads state through this
 
-// ---- what the model is shown: the chase-camera frame and a north-up map with the same ids as its state ----
-const view = Object.assign(document.createElement('canvas'), { width: 600, height: 216 }), vctx = view.getContext('2d');
-const HEX = { red: '#e0303a', white: '#f0f0f0', black: '#555', silver: '#aab', blue: '#3a6ae0', yellow: '#f0c020', green: '#30a060', orange: '#f08030', teal: '#20b0b0', purple: '#9050e0' };
-function drawMap(ctx, x0, S) {
-  const P = sim.player, k = S / 180, to = (x, z) => [x0 + S / 2 + (x - P.x) * k, S / 2 + (z - P.z) * k];
-  ctx.save(); ctx.beginPath(); ctx.rect(x0, 0, S, S); ctx.clip();
-  ctx.fillStyle = '#0c0f15'; ctx.fillRect(x0, 0, S, S);
-  ctx.fillStyle = '#0b3346'; ctx.fillRect(x0, to(0, RAIL_Z)[1], S, S);
-  ctx.fillStyle = '#343a47';
-  for (const [a, b] of EDGES) { const [x1, y1] = to(NODES[a][0] - ROAD_HW, NODES[a][1] - ROAD_HW), [x2, y2] = to(NODES[b][0] + ROAD_HW, NODES[b][1] + ROAD_HW); ctx.fillRect(x1, y1, x2 - x1, y2 - y1); }
-  ctx.fillStyle = '#1b1f28';
-  for (const b of sim.map.buildings) { const [x, y] = to(b.x - b.w / 2, b.z - b.d / 2); ctx.fillRect(x, y, b.w * k, b.d * k); }
-  ctx.font = '600 9px system-ui, sans-serif'; ctx.textAlign = 'center';
-  for (const p of PLACES) { const [x, y] = to(p.x, p.z); ctx.fillStyle = '#22e6ff'; ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillText(p.name, x, y - 5); }
-  for (const c of sim.cars) {
-    if (c === P.car) continue;
-    const [x, y] = to(c.x, c.z);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(-c.h); ctx.fillStyle = HEX[c.color]; ctx.fillRect(-2.5, -5, 5, 10); ctx.restore();
-    ctx.fillStyle = '#fff'; ctx.fillText(c.id, x, y - 7);
-  }
-  const near = sim.peds.filter(p => p.state !== 'driving').map(p => ({ p, d: Math.hypot(p.x - P.x, p.z - P.z) })).sort((a, b) => a.d - b.d);
-  near.forEach(({ p }, i) => { const [x, y] = to(p.x, p.z); ctx.fillStyle = p.state === 'fight' ? '#ff5a4a' : '#ffd166'; ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 7); ctx.fill(); if (i < 7) ctx.fillText(p.id, x, y + 11); });
-  const h = P.state === 'driving' ? P.car.h : P.h;
-  ctx.translate(x0 + S / 2, S / 2); ctx.rotate(Math.PI - h);
-  ctx.fillStyle = '#ff2d95'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(-5.5, 6); ctx.lineTo(5.5, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
-  ctx.restore();
-}
-function frameJpeg() {   // must run right after gfx.render: the drawing buffer is still valid then
-  gfx.snap(vctx, 384, 216); drawMap(vctx, 384, 216);
-  return view.toDataURL('image/jpeg', 0.62).split(',')[1];
+// ---- what the model is shown: the heading-up ego map (ego.js), and on every CAM_EVERY-th call the chase camera under it ----
+const view = document.createElement('canvas'), vctx = view.getContext('2d'), mini = $('mini').getContext('2d');
+function frameJpeg(cam) {   // with `cam` it must run right after gfx.render: the drawing buffer is still valid then
+  view.width = MAP; view.height = cam ? MAP + 180 : MAP;
+  ego.draw(vctx, 0, 0, MAP, MAP);
+  if (cam) { vctx.setTransform(1, 0, 0, 1, 0, MAP); gfx.snap(vctx, MAP, 180); vctx.setTransform(1, 0, 0, 1, 0, 0); }
+  return view.toDataURL('image/jpeg', 0.7).split(',')[1];
 }
 
 // ---- the model plays ----
@@ -139,46 +117,58 @@ async function plan(now, frame, why) {
   try {
     const j = await post('api/plan', { model: AI.model, state: sim.describe(), why, failed }, frame);
     ok(j, Math.round(performance.now() - t0));
-    AI.plan = j.plan; AI.goal = j.plan.goal; AI.motive = j.plan.motive; AI.stat = j.plan.steps.map(() => 'todo'); AI.active = 0;
+    AI.plan = j.plan; AI.goal = j.plan.goal; AI.motive = j.plan.motive; AI.stat = j.plan.steps.map(() => 'todo'); AI.active = 0; AI.stepAt = now;
   } catch (e) { AI.failed = failed; fail(e, now); } finally { AI.busy.plan = false; }
 }
 async function decide(now, frame) {
   AI.busy.decide = true; AI.lastDecide = now; const t0 = performance.now(), n = stepNote();
   $('seen').src = 'data:image/jpeg;base64,' + frame;
   try {
-    const j = await post('api/decide', { model: AI.model, state: sim.describe(), ...n }, frame);
+    const ctx = { goal: n.goal, active: n.active, n: AI.active + 1, of: n.steps.length, age: (now - AI.stepAt) / 1000 };
+    const j = await post('api/decide', { model: AI.model, state: sim.describe(), ...n, ego: ego.table(ctx, sim.sense(null, sim.player.aim)) }, frame);
     ok(j, Math.round(performance.now() - t0));
     if (sim.mode !== 'ai') return;
-    AI.intent = j.intent;
-    if (j.intent.verdict === 'done' && AI.stat[AI.active]) { AI.stat[AI.active] = 'done'; AI.active++; }
-    else if (j.intent.verdict === 'failed' && AI.stat[AI.active]) { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; }
+    /* Sticking to the step: no target named while still on it keeps the last one, and a step under 6 s old that is neither STUCK
+       nor LOOP is not given up yet (round 4 gave up and re-planned before the controller had moved). */
+    const d = j.intent, young = now - AI.stepAt < 6000 && ego.flag() === 'ok';
+    if (!d.target && d.verdict === 'doing') d.target = AI.intent.target;
+    if (d.verdict === 'failed' && young) d.verdict = 'doing';
+    AI.intent = d;
+    if (j.intent.verdict === 'done' && AI.stat[AI.active]) { AI.stat[AI.active] = 'done'; AI.active++; AI.stepAt = now; AI.done++; }
+    else if (j.intent.verdict === 'failed' && AI.stat[AI.active]) { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; AI.lost++; }
   } catch (e) { fail(e, now); } finally { AI.busy.decide = false; }
 }
-/* The controller's raw inputs onto the pad. The stick is in camera space and takes the same mapping as WASD in input(). */
-function press(i) {
-  const p = idle(), h = gfx.heading, b = n => i.buttons.includes(n);
-  if ('steer' in i) { p.steer = i.steer; p.throttle = i.throttle; p.brake = i.brake; p.handbrake = b('handbrake'); p.enter = b('exit'); }
+/* The controller's five bars onto the pad, read in the character's own frame (MOVE along the aim, STRAFE across it, TURN
+   turns the aim), the way a twin-stick player holds them. MOVE 7 walks, 9 runs: people walk unless the plan is urgent.
+   TURN at half the pad's rate (9 = 100 deg/s): at full rate each ~0.6 s old answer overshot by 100+ deg (run 27 Nov 18:40). */
+function press({ bars: [a, b, t, hb, power], use }, driving) {
+  const p = idle();
+  if (driving) { p.throttle = a; p.brake = b; p.steer = t; p.handbrake = hb > 0.5; p.enter = use === 'exit'; }
   else {
-    const [x, y] = i.move;
-    p.mx = Math.sin(h) * y - Math.cos(h) * x; p.mz = Math.cos(h) * y + Math.sin(h) * x; p.look = -i.yaw;   // pad.look turns left when positive
-    p.run = b('sprint'); p.shoot = b('fire');
-    for (const n of ['punch', 'kick', 'jump', 'enter', 'throw', 'swap']) p[n] = b(n);
+    const h = sim.player.aim, s = Math.sin(h), c = Math.cos(h);
+    p.mx = a * s - b * c; p.mz = a * c + b * s; p.run = Math.abs(a) > 0.75; p.look = -t * TURN_GAIN;
+    p.shoot = use === 'fire' && power > 0;
+    for (const n of ['punch', 'kick', 'jump', 'enter', 'throw', 'swap']) p[n] = use === n;
   }
   Object.assign(sim.pad, p);
 }
-/* The controller: `lanes` calls in flight, staggered, each with the newest frame; an answer older than the one on the pad is dropped. */
-async function control(now, frame) {
-  const c = AI.ctl, n = ++c.n; c.flying++; c.sent = now;
+/* The controller, pipelined: up to `lanes` calls in flight, one sent every 1/CTL_HZ s with the newest state line (no image),
+   so answers arrive about CTL_HZ a second, each ~0.6 s old; an answer older than the one on the pad is dropped. */
+async function control(now) {
+  const c = AI.ctl, n = ++c.n, driving = sim.player.state === 'driving';
+  const line = ego.line(AI.intent.intent, sim.sense(null, sim.player.aim));
+  c.flying++; c.sent = now; c.line = line;
   try {
-    const j = await post('api/control', { state: sim.sense(AI.intent.target, gfx.heading), goal: AI.goal, step: stepNote().active, intent: AI.intent.intent, frame_no: n }, frame);
+    const j = await post('api/control', { line, driving, frame_no: n });
     c.lanes = j.lanes;
-    if (sim.mode !== 'ai' || n < c.applied) return;
-    press(j.inputs); c.applied = n;
+    if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
+    press(j.inputs, driving); c.applied = n;
+    ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
     setTimeout(() => { if (c.applied === n) for (const b of TAPS) sim.pad[b] = false; }, TAP_MS);
     const at = performance.now();
     c.by = j.by; c.inputs = j.inputs; c.err = ''; c.lat.push(Math.round(at - now)); if (c.lat.length > 60) c.lat.shift();
     c.stamps.push(at); while (at - c.stamps[0] > 10000) c.stamps.shift();
-  } catch (e) { c.err = String(e.message || e).slice(0, 90); c.sent = now + 500; } finally { c.flying--; }
+  } catch (e) { c.err = String(e.message || e).slice(0, 90); c.sent = now + (/slow down|429/.test(c.err) ? 1000 : 500); } finally { c.flying--; }
 }
 /* What counts as a big event: knocked out, a car wrecked under me, a car sold. */
 function bigEvent() {
@@ -189,16 +179,16 @@ function bigEvent() {
 }
 function brain(now) {
   const due = {
-    control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > (med(AI.ctl.lat) || 600) / AI.ctl.lanes,
+    control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > Math.max(1000 / CTL_HZ, (med(AI.ctl.lat) || 600) / AI.ctl.lanes),
     decide: !AI.busy.decide && AI.plan && now - AI.lastDecide > DECIDE_EVERY,
-    plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || now - AI.lastPlan > PLAN_EVERY),
+    plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || (now - AI.lastPlan > PLAN_EVERY && !ego.closing)),
   };
   AI.event = AI.event || bigEvent();
-  if (!due.control && !due.decide && !due.plan) return;
-  const frame = frameJpeg();
+  if (due.control) control(now);
+  if (!due.decide && !due.plan) return;
+  const frame = frameJpeg(due.plan || ++AI.decides % CAM_EVERY === 0);
   if (due.plan) plan(now, frame, !AI.plan ? 'start' : AI.event ? 'event: ' + AI.event : AI.failed ? 'step failed' : AI.active >= AI.plan.steps.length ? 'steps done' : 'refresh');
   if (due.decide) decide(now, frame);
-  if (due.control) control(now, frame);
 }
 
 // ---- a human plays: the same pad, written from the keyboard ----
@@ -273,7 +263,7 @@ const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', 
 /* What is on the controls, as text: the controller model's raw inputs exactly as it sent them, or the human's pad. */
 function padText() {
   const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), i = sim.mode === 'ai' && AI.ctl.inputs;
-  if (i) return ('steer' in i ? `throttle ${i.throttle}  brake ${i.brake}  steer ${i.steer}` : `move [${i.move}]  yaw ${i.yaw}`) + `  [${i.buttons.join(' ')}]`;
+  if (i) return `${i.raw}  ${(sim.player.state === 'driving' ? ['thr', 'brk', 'str', 'hb', 'pow'] : ['mov', 'str', 'trn', 'pit', 'pow']).map((k, j) => `${k} ${n(i.bars[j])}`).join(' ')}  ${i.use}`;
   const held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
   if (sim.player.state === 'driving') return `throttle ${n(pad.throttle)}  brake ${n(pad.brake)}  steer ${n(pad.steer)}  ${held}`;
   return `stick ${n(pad.mx)},${n(pad.mz)}${pad.run ? ' run' : ''}  aim ${n(pad.look)}  ${held}`;
@@ -319,7 +309,8 @@ function hud() {
   $('tally').innerHTML = net.sim ? `<b>${P.grenades}</b> grenades` : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
   $('who').textContent = AI.scripted ? 'A script' : c.by || 'The controller';
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
-    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
+    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
+  ego.draw(mini, 0, 0, 180, 180, 1.6, false);
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
@@ -351,6 +342,7 @@ function frame(now) {
   }
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
   gfx.render(dt);
+  ego.track(sim.mode === 'ai' ? AI.intent.target : null);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
   if (now - hudAt > 120) { hudAt = now; hud(); }
   frames++;

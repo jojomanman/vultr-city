@@ -8,10 +8,13 @@ replies with the raw inputs a human presses: move stick in camera space, aim yaw
 grammar-constrained JSON). When Jev is unreachable the Vultr flash model answers the same prompt.
 Plan and decide stream so the time to first token can be shown next to the total.
 """
+import http.client
 import json
 import os
 import re
+import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -23,7 +26,7 @@ VERDICTS = ("doing", "done", "failed")
 WORLD = """You are the villain of an open-world crime sandbox video game: a neon coast city at dusk. Nobody gives you missions. You are a cartoon game crook with your own motive, and you say which one drives you right now, for example: get rich fast, rob whoever carries the most cash, take revenge on whoever just hit you, rule the block, own the best car in town, cause the biggest chain explosion, outrun everyone, or just see the city. Change motive when the game gives you a reason. What you do about it is yours to plan: explore, steal a car, drive, fight, rob, flee, blow something up, or stand and watch. Nothing is required of you.
 What pays: knocking someone out gets the cash they carry ("cash" under people); stolen cars sell at the chop_shop (stop the car there; valuable, undamaged cars pay most). At 0 health you lose cash and wake up at the hotel. You have fists and kicks up close, a pistol and a rifle for distance, and grenades. Things explode: a grenade, a red fuel barrel that is shot, rammed or caught in a blast, and any car damaged to 100 (it burns 4 s, then blows up, so get out and away). A blast within 8 m throws you too.
 You play on a gamepad, like a human, and you plan on three levels. A separate controller model reads your plan and works the sticks, pedals and buttons itself. Write what to achieve, never how to move: no compass directions and no walk, run, drive, turn or aim instructions. The controller is slow and heads straight for the target it is given, so start with what is near and in the open: people with \"clear\": true and the closest cars beat a richer target far away.
-Image: left is your chase camera; right is a north-up map centred on you (pink arrow = you, grey = streets, dark blocks = buildings, coloured rectangles = cars with ids, yellow dots = people, red dots = people attacking you, cyan squares = places).
+Image: a heading-up map around you at a fixed scale (pink arrow = you, up = where you face; rings at 10, 25 and 50 m; grey-blue blocks = buildings, green dots = tree trunks, dark grey = streets, rectangles = cars at true size, yellow dots = people, red dots = people attacking you, small red dots = fuel barrels, cyan squares = places; the fading pink line is where you went in the last 10 s; the green ring is the current target with the dashed route to it and numbered waypoints). Some calls add your chase camera under the map.
 State: "facing" is your compass heading; "open" is how many metres are free to the N, E, S and W of you; "cars", "people", "places" and "barrels" list ids with dist (m) and compass dir; people have "clear": true when nothing stands between you; "events" are the latest things that happened."""
 
 PLAN_SYSTEM = WORLD + """
@@ -36,67 +39,79 @@ DECIDE_SYSTEM = WORLD + """
 You are at level 3: about every 2 s you say what you are trying to get done right now and which thing it is about.
 Reply with ONLY one JSON object, no prose:
 {"intent": "the outcome wanted now, max 10 words", "target": the id from cars, people, places or barrels it is about, or null, "verdict": "doing" | "done" | "failed", "why": "max 10 words"}
+Stay with the active step until it is done. The text under "Now, in your own frame" has positions as x metres right and y metres ahead of you, the route, whether the target is getting nearer and a flag: LOOP means you went back and forth, STUCK means no progress; then name another target for the step or another approach, and call it failed only when that is impossible too.
 verdict is about the active step: "doing" while it is under way, "done" when it is complete, "failed" when it cannot work (blocked, stuck, target gone, knocked out). The controller is told the target's distance and bearing, nothing else about it; a target with a larger dist than your weapon "reach" cannot be hit."""
 
-CONTROL_SYSTEM = """You hold the gamepad of the game character in the centre of the image (left: the chase camera behind the character; right: a north-up map, pink arrow = you). Read the plan and the state, then press the controls for the next moment. Reply with the inputs only, as one JSON object.
-On foot: "move" is the left stick in camera space [x, y] (x: -1 left, 1 right; y: 1 away from the camera, -1 toward it), "yaw" turns the aim (negative left, positive right, 0 holds it), "buttons" lists the buttons held now, any of sprint, fire, punch, kick, jump, enter, throw, swap. fire needs a gun and the aim on the target and is only for a plan that says to shoot, punch and kick need the target within 1 m, enter needs a car door within 2 m, swap changes weapon.
-In a car: "throttle" (1 full, 0.5 half, 0 off, -1 reverse), "brake" (0 or 1), "steer" (-1 full left to 1 full right), "buttons": handbrake, exit.
-State: "free" is the open metres ahead, left, right and behind. "target" is the thing the plan is about, with its distance in metres. On foot "screen" says where it is from the camera's forward (push the stick that way: ahead = [0,1], 45 deg right = [1,1], 90 deg left = [-1,0], behind = [0,-1]) and "aim" where it is from your aim. In a car "nose" says where it is from the car's nose.
-Examples:
-Now: steal car3. State: {"driving":false,"free":{"ahead":20,"left":9,"right":3,"behind":6},"target":{"id":"car3","dist":14,"screen":"50 deg left","aim":"50 deg left"}}
-{"move":[-1,1],"yaw":-0.5,"buttons":["sprint"]}
-Now: steal car3. State: {"driving":false,"free":{"ahead":20,"left":4,"right":8,"behind":9},"target":{"id":"car3","dist":9,"screen":"ahead","aim":"10 deg right"}}
-{"move":[0,1],"yaw":0.2,"buttons":["sprint"]}
-Now: steal car3. State: {"driving":false,"free":{"ahead":2,"left":4,"right":8,"behind":9},"target":{"id":"car3","dist":1,"screen":"ahead","aim":"ahead"}}
-{"move":[0,0],"yaw":0,"buttons":["enter"]}
-Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":7,"screen":"100 deg right","aim":"100 deg right"}}
-{"move":[1,0],"yaw":1,"buttons":["sprint"]}
-Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":1,"screen":"10 deg left","aim":"5 deg right"}}
-{"move":[0,1],"yaw":0.2,"buttons":["punch"]}
-Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":12,"screen":"170 deg left","aim":"170 deg left"}}
-{"move":[0,-1],"yaw":-1,"buttons":["sprint"]}
-Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"screen":"70 deg right","aim":"70 deg right"}}
-{"move":[0,0],"yaw":1,"buttons":[]}
-Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"screen":"20 deg left","aim":"ahead"}}
-{"move":[0,0],"yaw":0,"buttons":["fire"]}
-Now: sell the car at the chop_shop. State: {"driving":true,"kmh":38,"free":{"ahead":30,"left":3,"right":3,"behind":30},"target":{"id":"chop_shop","dist":80,"nose":"15 deg right"}}
-{"throttle":1,"brake":0,"steer":0.2,"buttons":[]}
-Now: sell the car at the chop_shop. State: {"driving":true,"kmh":25,"free":{"ahead":30,"left":9,"right":3,"behind":30},"target":{"id":"chop_shop","dist":60,"nose":"60 deg left"}}
-{"throttle":0.5,"brake":0,"steer":-1,"buttons":[]}
-Now: sell the car at the chop_shop. State: {"driving":true,"kmh":2,"free":{"ahead":1,"left":6,"right":2,"behind":14},"target":{"id":"chop_shop","dist":40,"nose":"90 deg left"}}
-{"throttle":-1,"brake":0,"steer":1,"buttons":[]}
-Now: sell the car at the chop_shop. State: {"driving":true,"kmh":30,"free":{"ahead":12,"left":4,"right":4,"behind":30},"target":{"id":"chop_shop","dist":5,"nose":"ahead"}}
-{"throttle":0,"brake":1,"steer":0,"buttons":[]}"""
-FOOT_BUTTONS = ("sprint", "fire", "punch", "kick", "jump", "enter", "throw", "swap")
-CAR_BUTTONS = ("handbrake", "exit")
-
-
-def _grammar(axes, buttons):
-    """GBNF for llama-server: the reply can only be the inputs object, so no token is spent on anything else."""
-    return (f'root ::= "{{" {axes} ",\\"buttons\\":[" (btn ("," btn)?)? "]}}"\n'
-            'ax ::= "-1" | "0" | "1"\nfine ::= "-1" | "-0.5" | "-0.2" | "0" | "0.2" | "0.5" | "1"\n'
-            "btn ::= " + " | ".join(f'"\\"{b}\\""' for b in buttons))
-
-
-GRAMMAR = {False: _grammar(r'"\"move\":[" ax "," ax "],\"yaw\":" fine', FOOT_BUTTONS),
-           True: _grammar(r'"\"throttle\":" ("-1" | "0" | "0.5" | "1") ",\"brake\":" ("0" | "1") ",\"steer\":" fine', CAR_BUTTONS)}
+CONTROL_SYSTEM = {False: """You hold the gamepad of a game character on foot. For each state line answer exactly six characters: five digits for the analog controls MOVE STRAFE TURN PITCH POWER, then the action letter. Nothing else.
+MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
+Letters: n none, f fire, p punch, k kick, e enter car, g grenade, s swap weapon, j jump.
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. A route behind you: stand (MOVE 5) and turn round first, walk once it is in front; hard left or right: slow (MOVE 6) while you turn. Last comes what the plan wants and whether it can be done now.""",
+                  True: """You hold the gamepad of a car. For each state line answer exactly six characters: five digits for the analog controls THROTTLE BRAKE STEER HANDBRAKE POWER, then the action letter. Nothing else.
+THROTTLE 1-9: 5 coast, 9 full, 1 full reverse. BRAKE 0-9. STEER 1-9: 5 straight, above 5 right, about one step per 12 degrees of the route. HANDBRAKE 0-9. POWER 0-9: 9 with an action, else 0. Letters: n none, x get out.
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. Last comes what the plan wants and whether it can be done now."""}
+# Worked examples (test/jev_bench.py shots), sent as earlier turns of the chat: a 4B decision model copies a pattern far better than it follows prose.
+# The eight on-foot lines with a route behind or hard to a side and "go there" are picked by hand from the same policy: the random draw had none, and flash walked on in circles.
+SHOTS = {False: [x.split(" > ") for x in """foot, pistol in hand | free 5 6 8 | v 0.0 | turning left 30 | ok | route behind left 166 deg, 1 m, not closing | shoot: clear shot, target behind left 166 deg, el -3 > 55140n
+foot, fists in hand | free 21 10 8 | v 0.0 | turning no | ok | route slightly left 3 deg, 1 m, not closing | get in: door in reach > 55559e
+foot, fists in hand | free 24 4 7 | v 2.3 | turning no | ok | route left 19 deg, 1 m, closing | get in: door in reach > 55559e
+foot, pistol in hand | free 11 6 5 | v 2.3 | turning right 30 | ok | route ahead, 6 m, closing | go there > 95550n
+foot, fists in hand | free 14 10 1 | v 2.3 | turning left 30 | ok | route slightly right 3 deg, 41 m, closing | go there > 95650n
+foot, fists in hand | free 20 12 6 | v 2.3 | turning no | ok | route right 19 deg, 22 m, closing | get in: door not in reach > 95750n
+foot, pistol in hand | free 23 6 5 | v 0.0 | turning no | ok | route slightly right 7 deg, 1 m, not closing | get in: door in reach > 55559e
+foot, fists in hand | free 1 8 11 | v 0.1 | turning no | STUCK 4 s | route behind right 127 deg, 2 m, not closing | shoot: no gun in hand > 55559s
+foot, pistol in hand | free 13 3 1 | v 2.3 | turning left 30 | ok | route slightly left 3 deg, 1 m, closing | shoot: clear shot, target slightly left 3 deg, el -6 > 55430n
+foot, rifle in hand | free 14 3 2 | v 2.3 | turning right 30 | ok | route right 22 deg, 5 m, closing | go there > 95750n
+foot, fists in hand | free 0 5 6 | v 0.1 | turning no | STUCK 2 s | route right 22 deg, 2 m, not closing | hit: not in reach > 39750n
+foot, pistol in hand | free 19 5 6 | v 5.2 | turning left 30 | ok | route ahead, 1 m, closing | shoot: clear shot, target ahead, el -6 > 55530n
+foot, rifle in hand | free 1 6 6 | v 0.1 | turning no | STUCK 4 s | route slightly right 4 deg, 1 m, not closing | grenade: not in range > 39650n
+foot, pistol in hand | free 21 9 11 | v 2.3 | turning left 30 | ok | route ahead, 16 m, closing | get in: door not in reach > 95550n
+foot, rifle in hand | free 3 3 2 | v 2.3 | turning left 30 | ok | route slightly left 4 deg, 1 m, closing | shoot: clear shot, target slightly left 4 deg, el 0 > 55450n
+foot, pistol in hand | free 1 1 6 | v 0.1 | turning right 30 | STUCK 2 s | route ahead, 1 m, not closing | arrived, stand > 55550n
+foot, rifle in hand | free 11 6 3 | v 2.3 | turning left 30 | ok | route slightly right 7 deg, 2 m, closing | arrived, stand > 55550n
+foot, pistol in hand | free 21 2 6 | v 5.2 | turning no | ok | route behind right 125 deg, 1 m, closing | hit: in reach > 55958k
+foot, rifle in hand | free 11 8 12 | v 2.3 | turning no | ok | route left 14 deg, 1 m, closing | shoot: no clear shot > 85350n
+foot, rifle in hand | free 17 5 3 | v 2.3 | turning left 30 | ok | route ahead, 5 m, closing | shoot: clear shot, target ahead, el 0 > 55559f
+foot, fists in hand | free 17 1 4 | v 2.3 | turning no | ok | route behind left 111 deg, 2 m, closing | shoot: no gun in hand > 55559s
+foot, pistol in hand | free 11 9 12 | v 2.3 | turning left 30 | ok | route ahead, 1 m, closing | get in: door in reach > 55559e
+foot, pistol in hand | free 16 11 2 | v 5.2 | turning right 30 | ok | route ahead, 2 m, closing | arrived, stand > 55550n
+foot, rifle in hand | free 0 5 8 | v 0.1 | turning no | STUCK 2 s | route behind right 152 deg, 36 m, not closing | hit: not in reach > 39950n
+foot, fists in hand | free 18 6 7 | v 2.3 | turning no | ok | route behind left 179 deg, 24 m, not closing | go there > 55150n
+foot, pistol in hand | free 12 9 4 | v 0.0 | turning no | ok | route behind right 158 deg, 40 m, not closing | go there > 55950n
+foot, fists in hand | free 22 5 8 | v 5.2 | turning left 30 | ok | route behind left 132 deg, 9 m, not closing | get in: door not in reach > 55150n
+foot, rifle in hand | free 9 7 10 | v 2.3 | turning right 30 | ok | route behind right 104 deg, 61 m, not closing | hit: not in reach > 55950n
+foot, fists in hand | free 15 8 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | go there > 65250n
+foot, pistol in hand | free 7 4 11 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | go there > 65850n
+foot, fists in hand | free 10 6 9 | v 2.3 | turning no | ok | route right 33 deg, 3 m, closing | go there > 85750n
+foot, rifle in hand | free 26 7 6 | v 5.2 | turning no | ok | route left 31 deg, 48 m, closing | go there > 85350n
+foot, rifle in hand | free 19 3 7 | v 5.2 | turning no | ok | route ahead, 36 m, closing | hit: not in reach > 95550n
+foot, pistol in hand | free 14 12 8 | v 0.0 | turning no | ok | route ahead, 52 m, not closing | get in: door not in reach > 95550n""".split("\n")],
+         True: [x.split(" > ") for x in """car | free 7 6 8 | v 4.0 | turning no | ok | route behind left 136 deg, 4 m, closing | get out: still rolling > 59500n
+car | free 0 7 3 | v 0.0 | turning no | STUCK 3 s | route ahead, 14 m, not closing | drive there > 10100n
+car | free 0 3 5 | v 0.0 | turning right 20 | STUCK 3 s | route ahead, 4 m, not closing | drive there > 10100n
+car | free 1 3 3 | v 0.0 | turning right 20 | STUCK 3 s | route hard left 50 deg, 17 m, not closing | drive there > 10900n
+car | free 6 5 6 | v 9.0 | turning right 20 | ok | route ahead, 116 m, closing | drive there > 90500n
+car | free 16 1 9 | v 9.0 | turning left 20 | ok | route slightly left 4 deg, 4 m, closing | arrived, stop > 59500n
+car | free 7 4 8 | v 4.0 | turning right 20 | ok | route ahead, 53 m, closing | drive there > 90500n
+car | free 5 7 2 | v 9.0 | turning no | ok | route ahead, 26 m, closing | get out: still rolling > 59500n
+car | free 1 6 5 | v 0.0 | turning no | STUCK 3 s | route left 22 deg, 4 m, not closing | drive there > 10900n
+car | free 5 4 6 | v 14.0 | turning right 20 | ok | route ahead, 106 m, closing | drive there > 90500n
+car | free 27 3 7 | v 4.0 | turning no | ok | route behind left 134 deg, 4 m, closing | arrived, stop > 59500n
+car | free 20 8 8 | v 4.0 | turning right 20 | ok | route behind left 120 deg, 17 m, closing | drive there > 60100n
+car | free 24 8 6 | v 4.0 | turning no | ok | route ahead, 78 m, closing | drive there > 90500n
+car | free 28 5 6 | v 0.2 | turning right 20 | ok | route right 25 deg, 10 m, not closing | drive there > 80700n""".split("\n")]}
+USES = {False: {"n": "none", "f": "fire", "p": "punch", "k": "kick", "e": "enter", "g": "throw", "s": "swap", "j": "jump"}, True: {"n": "none", "x": "exit"}}
+# GBNF for llama-server: the reply can only be the six characters, so an answer costs six tokens.
+GRAMMAR = {False: 'root ::= [1-9] [1-9] [1-9] [1-9] [0-9] [nfpkegsj]', True: 'root ::= [1-9] [0-9] [1-9] [0-9] [0-9] [nx]'}
+SIGNED = {False: (True, True, True, True, False), True: (True, False, True, False, False)}
 
 
 def read_inputs(text, driving):
-    """A model's reply as raw pad inputs, numbers clamped to a stick's range. A reply that is not the inputs object is an error, never a guess."""
-    p = _json(text)
-    unit = lambda v: max(-1.0, min(1.0, float(v)))
-    try:
-        if driving:
-            out = {"throttle": unit(p["throttle"]), "brake": max(0.0, unit(p["brake"])), "steer": unit(p["steer"])}
-        else:
-            x, y = p["move"]
-            out = {"move": [unit(x), unit(y)], "yaw": unit(p["yaw"])}
-    except (KeyError, TypeError) as e:
-        raise ValueError(f"not the inputs object: {text[:80]!r}") from e
-    held = p.get("buttons") if isinstance(p.get("buttons"), list) else []
-    out["buttons"] = [b for b in (CAR_BUTTONS if driving else FOOT_BUTTONS) if b in held]
-    return out
+    """A model's six characters as the five bars (signed ones -1..1, the rest 0..1) and the action. Anything else is an error, never a guess."""
+    m = re.search(r"(\d{5})([a-z])", text)
+    if not m or m.group(2) not in USES[driving]:
+        raise ValueError(f"not the six input characters: {text[:40]!r}")
+    bars = [max(-1.0, (int(d) - 5) / 4) if signed else int(d) / 9 for d, signed in zip(m.group(1), SIGNED[driving])]
+    return {"bars": bars, "use": USES[driving][m.group(2)], "raw": m.group(0)}
 
 
 def _key():
@@ -106,9 +121,8 @@ def _key():
 def _chat(model, system, frame_b64, text, effort, max_tokens, timeout, stream=True):
     body = {"model": model, "stream": stream, "max_tokens": max_tokens, "temperature": 0.5, "reasoning_effort": effort,
             "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": [
-                             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_b64}"}},
-                             {"type": "text", "text": text}]}]}
+                         {"role": "user", "content": ([{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_b64}"}}] if frame_b64 else [])
+                          + [{"type": "text", "text": text}]}]}
     req = urllib.request.Request(API, data=json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {_key()}", "Content-Type": "application/json"})
     t0 = time.monotonic()
@@ -139,9 +153,10 @@ def plan(model, frame_b64, state, why, failed, effort="none", timeout=10):
     return parse_plan(text), ttft, total
 
 
-def decide(model, frame_b64, state, goal, steps, active, effort="none", timeout=8):
-    """L3: the intent in words for the controller, the target it is about and a verdict on the active step."""
-    note = f"\nGoal: {goal}\nSteps: {json.dumps(steps)}\nActive step: {active}"
+def decide(model, frame_b64, state, goal, steps, active, ego="", effort="none", timeout=8):
+    """L3: the intent in words for the controller, the target it is about and a verdict on the active step.
+    `ego` is the browser's text table (static/ego.js): own frame positions, route, progress and the STUCK/LOOP flag."""
+    note = f"\nGoal: {goal}\nSteps: {json.dumps(steps)}\nActive step: {active}" + (f"\nNow, in your own frame:\n{ego}" if ego else "")
     text, ttft, total = _chat(model, DECIDE_SYSTEM, frame_b64, _state(state) + note, effort, 160, timeout)
     return parse_decide(text), ttft, total
 
@@ -176,23 +191,35 @@ def parse_decide(text):
             "verdict": p.get("verdict") if p.get("verdict") in VERDICTS else "doing", "why": _clean(p.get("why") or "", 80)}
 
 
-def _ask(state, plan):
-    return f"Plan: {plan['goal']}\nStep: {plan['step']}\nNow: {plan['intent']}. State: " + json.dumps(state, separators=(",", ":"))
+_jev = threading.local()   # one kept-alive connection per worker thread: a new one costs a round trip through the tunnel, a quarter of the call
 
 
-def jev(frame_b64, state, plan, timeout=4):
-    """The raw inputs from Imajev on llama-server, grammar-constrained. The system prompt never changes, so its KV cache stays warm."""
-    driving = bool(state.get("driving"))
-    body = {"max_tokens": 48, "temperature": 0, "grammar": GRAMMAR[driving], "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
-            "messages": [{"role": "system", "content": CONTROL_SYSTEM},
-                         {"role": "user", "content": [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_b64}"}},
-                                                      {"type": "text", "text": _ask(state, plan)}]}]}
-    req = urllib.request.Request(JEV_URL + "/v1/chat/completions", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return read_inputs(json.load(r)["choices"][0]["message"]["content"], driving)
+def jev(line, driving, timeout=3):
+    """The inputs from the Jev model on llama-server: no image, one state line in, six grammar-constrained tokens out.
+    Rules and examples never change, so each slot keeps them in its KV cache and evaluates only the last line."""
+    turns = [m for q, a in SHOTS[driving] for m in ({"role": "user", "content": q}, {"role": "assistant", "content": a})]
+    body = json.dumps({"max_tokens": 6, "temperature": 0, "grammar": GRAMMAR[driving], "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
+                       "messages": [{"role": "system", "content": CONTROL_SYSTEM[driving]}, *turns, {"role": "user", "content": line}]})
+    for fresh in (False, True):
+        if fresh or not hasattr(_jev, "c"):
+            u = urllib.parse.urlsplit(JEV_URL)
+            _jev.c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        try:
+            _jev.c.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
+            r = _jev.c.getresponse()
+            data = r.read()
+            break
+        except (http.client.HTTPException, OSError):   # the kept connection went stale: once more on a new one
+            _jev.c.close()
+            if fresh:
+                raise
+    if r.status != 200:
+        raise ValueError(f"llama-server {r.status}: {data[:80]!r}")
+    return read_inputs(json.loads(data)["choices"][0]["message"]["content"], driving)
 
 
-def flash(model, frame_b64, state, plan, effort="none", timeout=6):
-    """The same prompt answered by a Vultr model: the fallback when Jev is offline. Returns (inputs, ttft, total) like plan()."""
-    text, ttft, total = _chat(model, CONTROL_SYSTEM, frame_b64, _ask(state, plan), effort, 60, timeout, stream=False)
-    return read_inputs(text, bool(state.get("driving"))), ttft, total
+def flash(model, line, driving, effort="none", timeout=6):
+    """The same question answered by a Vultr model: the fallback when Jev is offline. Returns (inputs, ttft, total) like plan()."""
+    system = CONTROL_SYSTEM[driving] + "\nExamples:\n" + "\n".join(f"{q}\n{a}" for q, a in SHOTS[driving])
+    text, ttft, total = _chat(model, system, None, line, effort, 12, timeout, stream=False)
+    return read_inputs(text, driving), ttft, total
