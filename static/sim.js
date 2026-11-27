@@ -414,7 +414,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         j.rawSet.jointConfigureMotorVelocity(j.handle, 3 + k, 0, 0.6);
       }
     }
-    parts.names = RAG.map(r => r[0]);
+    parts.names = RAG.map(r => r[0]); parts.rest = { x: base.x, y: base.y, z: base.z, h: p.h, hip: RAG[0][3] };   // feet, heading and pelvis height as the fall began: the pose the renderer measures every bone against
     p.body.setEnabled(false); p.rag = parts; p.state = 'down'; p.t = 0; p.strike = null;
   }
   const resting = p => { const v = p.rag[0].linvel(); return hyp(v.x, v.y, v.z) < 0.4; };
@@ -1057,8 +1057,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
      Delta: a person, car or barrel whose record equals the one last sent is left out; `full` (once a second and
      whenever someone joins) sends all, so a client that missed snapshots is whole again within a second.
      A mirror never steps: apply() keeps the last two samples of everything, blend() writes the pose between them. */
-  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call', 'leaving'], WEAPONS = [null, 'pistol', 'rifle'], STRIKES = [null, 'punch', 'kick'];
-  const wire = new DataView(new ArrayBuffer(8192)), bytes = new Uint8Array(wire.buffer), keys = new Map(), cm = v => clamp(Math.round(v * 100), -32768, 32767), ang = a => Math.round(wrap(a) / Math.PI * 127);
+  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call', 'leaving'], WEAPONS = [null, 'pistol', 'rifle', 'shotgun', 'smg', 'rocket'], STRIKES = [null, 'punch', 'kick'];
+  const wire = new DataView(new ArrayBuffer(16384)), bytes = new Uint8Array(wire.buffer), keys = new Map(), cm = v => clamp(Math.round(v * 100), -32768, 32767), ang = a => Math.round(wrap(a) / Math.PI * 127);
   sim.snapshot = full => {
     let o = 9;
     const u8 = v => wire.setUint8(o++, v), i8 = v => wire.setInt8(o++, v), i16 = v => { wire.setInt16(o, v, true); o += 2; }, pos = e => { i16(cm(e.x)); i16(cm(e.y)); i16(cm(e.z)); };
@@ -1073,32 +1073,50 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       });
       return n;
     };
-    const person = p => { pos(p); i8(ang(p.h)); u8(STATES.indexOf(p.state)); u8(WEAPONS.indexOf(p.weapon || null) | STRIKES.indexOf(p.strike ? p.strike.type : null) << 2); u8(p.car ? sim.cars.indexOf(p.car) : 255); };
+    const person = p => { pos(p.rag ? p.rag[0].translation() : p); i8(ang(p.h)); u8(STATES.indexOf(p.state)); u8(WEAPONS.indexOf(p.weapon || null) | STRIKES.indexOf(p.strike ? p.strike.type : null) << 3); u8(p.car ? sim.cars.indexOf(p.car) : 255); };
     wire.setUint8(0, full ? 1 : 0); wire.setUint32(1, Math.round(sim.time * 1000), true);
     wire.setUint8(5, sim.players.length);
-    for (const p of sim.players) { u8(p.slot); person(p); i8(ang(p.aim)); u8(clamp(Math.round(p.hp), 0, 255)); u8(p.grenades); wire.setUint32(o, p.cash, true); o += 4; }
+    for (const p of sim.players) { u8(p.slot); person(p); i8(ang(p.aim)); u8(clamp(Math.round(p.hp), 0, 255)); u8(p.grenades); wire.setUint32(o, p.cash, true); o += 4; toys.writePlayer(p, { u8, i16 }); }
     wire.setUint8(6, some('p', sim.peds, person));
     wire.setUint8(7, some('c', sim.cars, c => { pos(c); for (const k of 'xyzw') i16(Math.round(c.q[k] * 32767)); i8(clamp(Math.round(c.speed * 2), -127, 127)); i8(Math.round(c.steer * 100)); u8(Math.round(c.damage * 100)); u8(Math.round(c.skid * 100)); u8((c.driver ? 1 : 0) | (c.braking ? 2 : 0) | (c.blown ? 4 : 0)); }));
     wire.setUint8(8, some('b', sim.barrels, b => { pos(b); u8(b.gone ? 1 : 0); }));
     u8(sim.bombs.length); for (const b of sim.bombs) pos(b);
+    toys.write({ u8, i8, i16 });
+    const falling = everyone().filter(p => p.rag && (full || p.rag.some(b => !b.isSleeping())));   // a body at rest keeps the pose last sent
+    u8(falling.length);
+    for (const p of falling) { u8(p.isPlayer ? p.slot : PED0 + sim.peds.indexOf(p)); for (const b of p.rag) { const q = b.rotation(); for (const k of 'xyzw') i8(Math.round(q[k] * 127)); } }
     return bytes.slice(0, o);
   };
-  const lying = p => [{ translation: () => p, rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }];   // a mirror has no ragdoll bodies: the body lies where the server's torso is
+  /* A mirror's ragdoll has no bodies: eleven rotations from the server (4 bytes each, sent while the body moves), blended into
+     `pose`, and the pelvis where the person's record is (the server sends the pelvis for someone down). `feet` = the last
+     standing sample. Players are named by slot, people by PED0 + index. */
+  const PED0 = 64, nlerp = (a, b, g) => {
+    const s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -1 : 1, q = {};
+    for (const k of 'xyzw') q[k] = a[k] + (b[k] * s - a[k]) * g;
+    const l = hyp(q.x, q.y, q.z, q.w) || 1; for (const k of 'xyzw') q[k] /= l;
+    return q;
+  };
+  const lying = (p, feet) => Object.assign(RAG.map((_, i) => ({ translation: () => p, rotation: () => p.rag.pose[i] })),
+    { names: RAG.map(r => r[0]), rest: { x: feet.x, y: feet.y, z: feet.z, h: feet.h, hip: RAG[0][3] }, pose: RAG.map(() => yawQuat(feet.h)), net: null });
   let stamp = null;   // the server times of the last two snapshots: a mirror's clock runs between them (it never steps, and the feed and the AI's progress track read sim.time)
   sim.apply = buf => {
     const v = new DataView(buf), t = v.getUint32(1, true) / 1000; let o = 9;
     stamp = [stamp ? stamp[1] : t, t];
     const u8 = () => v.getUint8(o++), i8 = () => v.getInt8(o++), i16 = () => { o += 2; return v.getInt16(o - 2, true); }, rad = () => i8() / 127 * Math.PI;
     const person = p => {
-      const n = { x: i16() / 100, y: i16() / 100, z: i16() / 100, h: rad() }, state = STATES[u8()], bits = u8(), car = u8(), strike = STRIKES[bits >> 2];
+      const n = { x: i16() / 100, y: i16() / 100, z: i16() / 100, h: rad() }, state = STATES[u8()], bits = u8(), car = u8(), strike = STRIKES[bits >> 3];
+      if (state === 'down' && !p.rag) {   // just floored: from here the record is the pelvis, so the standing sample it blends from is lifted to hip height
+        const feet = p.net ? p.net[1] : { ...n, y: n.y - RAG[0][3] };
+        p.rag = lying(p, feet); if (p.net) p.net[1] = { ...feet, y: feet.y + RAG[0][3] };
+      }
       if ((p.strike ? p.strike.type : null) !== strike) p.strike = strike ? { type: strike } : null;
-      Object.assign(p, { state, weapon: WEAPONS[bits & 3], car: car === 255 ? null : sim.cars[car], rag: state === 'down' ? p.rag || lying(p) : null });
+      Object.assign(p, { state, weapon: WEAPONS[bits & 7], car: car === 255 ? null : sim.cars[car], rag: state === 'down' ? p.rag : null });
       return n;
     };
-    for (const e of [...sim.players, ...sim.peds, ...sim.cars]) if (e.net) e.net[0] = e.net[1];   // whoever is not in this snapshot stands where it was
+    for (const e of [...sim.players, ...sim.peds, ...sim.cars]) { if (e.net) e.net[0] = e.net[1]; if (e.rag?.net) e.rag.net[0] = e.rag.net[1]; }   // whoever is not in this snapshot stands (or lies) as it was
     for (let n = v.getUint8(5); n--;) {
       const slot = u8(), p = sim.players.find(q => q.slot === slot) || { strike: null }, s = person(p);
-      s.aim = rad(); Object.assign(p, { hp: u8(), grenades: u8(), cash: v.getUint32(o, true) }); o += 4;
+      s.aim = rad(); Object.assign(p, { hp: u8(), grenades: u8(), cash: v.getUint32(o, true) }); o += 4; toys.readPlayer(p, { u8, i16 });
       p.net = [p.net ? p.net[1] : s, s];
     }
     for (let n = v.getUint8(6); n--;) { const p = sim.peds[u8()], s = person(p); p.net = [p.net ? p.net[1] : s, s]; }
@@ -1110,17 +1128,20 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
     for (let n = v.getUint8(8); n--;) { const b = sim.barrels[u8()]; b.body.setTranslation({ x: i16() / 100, y: i16() / 100, z: i16() / 100 }, false); b.gone = !!u8(); }
     sim.bombs = Array.from({ length: u8() }, () => ({ x: i16() / 100, y: i16() / 100, z: i16() / 100 }));
+    toys.read({ u8, i8, i16 });
+    for (let n = u8(); n--;) {
+      const k = u8(), p = k < PED0 ? sim.players.find(q => q.slot === k) : sim.peds[k - PED0], q = RAG.map(() => ({ x: i8(), y: i8(), z: i8(), w: i8() }));
+      if (p?.rag) p.rag.net = [p.rag.net ? p.rag.net[1] : q, q];
+    }
     return t;
   };
   /* The pose a fraction f of the way from the sample before last to the last one (f > 1 runs on ahead when a snapshot is late). */
   sim.blend = (f, dt) => {
     const mix = (a, b) => a + (b - a) * f, turn = (a, b) => a + wrap(b - a) * f;
     if (stamp && stamp[1] - stamp[0] < 1) sim.time = mix(stamp[0], stamp[1]);   // not across a restarted world's jump
-    for (const p of [...sim.players, ...sim.peds]) if (p.net) { const [a, b] = p.net; p.x = mix(a.x, b.x); p.y = mix(a.y, b.y); p.z = mix(a.z, b.z); p.h = turn(a.h, b.h); if ('aim' in b) p.aim = turn(a.aim, b.aim); }
+    for (const p of [...sim.players, ...sim.peds]) if (p.net) { const [a, b] = p.net; p.x = mix(a.x, b.x); p.y = mix(a.y, b.y); p.z = mix(a.z, b.z); p.h = turn(a.h, b.h); if ('aim' in b) p.aim = turn(a.aim, b.aim); if (p.rag?.net) p.rag.pose = p.rag.net[0].map((q, i) => nlerp(q, p.rag.net[1][i], Math.min(f, 1))); }
     for (const c of sim.cars) if (c.net) {
-      const [a, b] = c.net, q = {}, s = a.q.x * b.q.x + a.q.y * b.q.y + a.q.z * b.q.z + a.q.w * b.q.w < 0 ? -1 : 1, g = Math.min(f, 1);
-      for (const k of 'xyzw') q[k] = a.q[k] + (b.q[k] * s - a.q[k]) * g;
-      const l = hyp(q.x, q.y, q.z, q.w); for (const k of 'xyzw') q[k] /= l;
+      const [a, b] = c.net, q = nlerp(a.q, b.q, Math.min(f, 1));
       c.x = mix(a.x, b.x); c.y = mix(a.y, b.y); c.z = mix(a.z, b.z); c.q = q; c.speed = b.speed;
       c.h = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)); c.up = 1 - 2 * (q.x * q.x + q.z * q.z);
       c.vx = Math.sin(c.h) * c.speed; c.vz = Math.cos(c.h) * c.speed;

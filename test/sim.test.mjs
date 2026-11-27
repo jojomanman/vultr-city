@@ -1,6 +1,7 @@
 // The game rules without a browser: node test/sim.test.mjs. Each check prints one line; exit code 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
 import { createSim, groundH, CURB } from '../static/sim.js';
+import { PADS } from '../static/toys.js';
 
 await RAPIER.init();
 let failed = 0;
@@ -232,6 +233,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   mirror.apply(moved.buffer); mirror.blend(0.5, 0);
   const walker = sim.peds.findIndex((p, i) => Math.hypot(p.x - mirror.peds[i].net[0].x, p.z - mirror.peds[i].net[0].z) > 0.5), w = mirror.peds[walker];
   check('blend(0.5) draws a mover half way between the last two snapshots', walker >= 0 && Math.abs(w.x - (w.net[0].x + w.net[1].x) / 2) < 0.01 && Math.abs(w.z - (w.net[0].z + w.net[1].z) / 2) < 0.01);
+  b.guns.add('rocket'); b.weapon = 'rocket'; b.ammo.rocket = 3; b.score = 120;
+  a.body.setTranslation({ x: PADS[0].x, y: 0.3, z: PADS[0].z }, true); until(sim, 3, () => a.rag); mirror.apply(sim.snapshot(false).buffer); run(sim, 0.5);
+  mirror.apply(sim.snapshot(false).buffer); mirror.blend(1, 0);
+  const ma = mirror.players.find(q => q.slot === a.slot), mb = mirror.players.find(q => q.slot === b.slot);
+  const turned = ma.rag ? Math.max(...a.rag.map((body, i) => { const q = body.rotation(), m = ma.rag[i].rotation(); return 1 - Math.abs(q.x * m.x + q.y * m.y + q.z * m.z + q.w * m.w); })) : 9;
+  check('a mirror gets the eleven rotations of a ragdoll, its pelvis and where the fall began', !!a.rag && turned < 0.002 && Math.hypot(ma.x - a.x, ma.y - a.y, ma.z - a.z) < 0.02 && Math.abs(ma.rag.rest.h - a.rag.rest.h) < 0.03 && Math.abs(ma.rag.rest.y - a.rag.rest.y) < 0.3, `rotation off ${turned.toFixed(4)}, heading ${ma.rag?.rest.h.toFixed(2)} vs ${a.rag?.rest.h.toFixed(2)}`);
+  check('a mirror gets the toy kit: weapon, guns, ammo, score', mb.weapon === 'rocket' && mb.guns.has('rocket') && mb.ammo.rocket === 3 && mb.score === 120, `${mb.weapon} ${[...mb.guns]} ${mb.ammo.rocket} ${mb.score}`);
   sim.leave('a'); run(sim, 0.5);
   check('leaving removes the player and the world runs on', sim.players.length === 1 && sim.players[0] === b);
 }

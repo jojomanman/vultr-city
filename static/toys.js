@@ -30,7 +30,7 @@ export function createToys(sim, R, k) {
     world.createCollider(R.ColliderDesc.cuboid(r.w / 2, 0.15, r.len / 2).setTranslation(r.cx, groundH(r.x, r.z) + r.rise / 2 - 0.15 * Math.cos(r.rad), r.cz)
       .setRotation(q).setFriction(0.9).setCollisionGroups(k.groups));
   }
-  const wheels = c => { let n = 0; for (let i = 0; i < 4; i++) n += c.veh.wheelIsInContact(i) ? 1 : 0; return n; };
+  const wheels = c => c.front.reduce((n, _, i) => n + (c.veh.wheelIsInContact(i) ? 1 : 0), 0);   // a bike has two, a boat and a helicopter none
   const nose = c => { const q = c.body.rotation(); return { x: 2 * (q.x * q.z + q.w * q.y), y: 2 * (q.y * q.z - q.w * q.x), z: 1 - 2 * (q.x * q.x + q.y * q.y) }; };
 
   function rocket(P) {   // a straight, flat flight along the aim; the first thing it touches is where it goes off
@@ -120,7 +120,7 @@ export function createToys(sim, R, k) {
      flown x10 + air time x50 + 200 per half turn of roll or pitch; doubled off a ramp or pad, a third if it lands on its roof.
      `P.stunt.slow` is what the page reads for slow motion (it slows only that viewer's clock, never the shared world). */
   function stuntStep(P) {
-    const c = P.car && P.state === 'driving' ? P.car : null;
+    const c = P.car?.veh && P.state === 'driving' ? P.car : null;   // stunts are for wheels: a helicopter is always airborne
     if (!c) { P.stunt = null; return; }
     const off = wheels(c) === 0 && c.y - groundH(c.x, c.z) > c.T.clear + c.T.hy + 0.35;
     if (off && !P.stunt) {

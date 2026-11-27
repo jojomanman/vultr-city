@@ -301,18 +301,21 @@ function pedView(p, scene, me = false) {
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
   const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), qW = new THREE.Quaternion(), vW = new THREE.Vector3(), seatAt = new THREE.Vector3();
-  /* Down: every bone the sim names takes its body's rotation times the offset it had to that body when the fall began,
+  /* Down: every bone the sim names takes its body's rotation times the offset it had to that body when the fall began
+     (`p.rag.rest`: standing at those feet with that heading, every body upright, the pelvis body `hip` above the feet),
      parents first, so the mesh lies exactly as the physics does; the mixer is paused, hands and the lower spine hold
      the pose they fell in. Back up: that lying pose, rebased on the new root, slerps into a crouch, then to standing. */
   const bones = [], pelvis = model.getObjectByName('pelvis');
   model.traverse(o => o.isBone && bones.push(o));
   let rig = null, from = null, fromAt = null, upT = 0;   // upT: the renderer's own get-up clock (a mirror's p.t is not sent)
   const follow = () => {
-    root.updateMatrixWorld(true);
-    rig ||= p.rag.names.map((n, i) => {
-      const bone = model.getObjectByName(n), r = p.rag[i].rotation(), t = p.rag[i].translation(), inv = new THREE.Quaternion(r.x, r.y, r.z, r.w).invert();
-      return { bone, q: inv.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion())), at: bone.getWorldPosition(new THREE.Vector3()).sub(vW.set(t.x, t.y, t.z)).applyQuaternion(inv) };
+    const s = p.rag.rest;
+    if (!rig) { root.position.set(s.x, s.y, s.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, s.h); root.updateMatrixWorld(true); }
+    rig ||= p.rag.names.map(n => {
+      const bone = model.getObjectByName(n), inv = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, -s.h);
+      return { bone, q: inv.clone().multiply(bone.getWorldQuaternion(new THREE.Quaternion())), at: bone.getWorldPosition(new THREE.Vector3()).sub(vW.set(s.x, s.y + s.hip, s.z)).applyQuaternion(inv) };
     });
+    root.position.set(p.x, p.y, p.z); root.updateMatrixWorld(true);
     rig.forEach(({ bone, q, at }, i) => {
       const r = p.rag[i].rotation(), t = p.rag[i].translation();
       qT.set(r.x, r.y, r.z, r.w); bone.parent.getWorldQuaternion(qW);
@@ -342,10 +345,8 @@ function pedView(p, scene, me = false) {
     }
     sp += (Math.hypot(p.x - lx, p.z - lz) / Math.max(dt, 1e-3) - sp) * Math.min(1, dt * 10); lx = p.x; lz = p.z;
     if (p.rag) {
-      if (!wasRag) { wasRag = true; rig = null; from = null; p.rag.names || play('Death01', 1); }
-      root.position.set(p.x, p.y, p.z);
-      if (p.rag.names) return follow();
-      return mixer.update(dt);   // a mirror has no bodies, only where the server's torso lies: the fall clip
+      if (!wasRag) { wasRag = true; rig = null; from = null; }
+      return follow();
     } else if (ride) {   // get on: sit down onto the seat from where you stand; ride; get off: stand up out of it
       wasRag = false; ride.seat.getWorldPosition(seatAt); ride.seat.getWorldQuaternion(root.quaternion);
       rideT = rideState === p.state ? rideT + dt : 0; rideState = p.state;   // own clock: a mirrored person has no sim timer
