@@ -2,8 +2,8 @@
 
 Three calls from a browser in "the model plays" mode, each with the frame it just rendered plus the game state:
 `api/plan` (L1 goal + L2 steps, a Vultr vision model, rare), `api/decide` (L3 intent + verdict, same model, about every
-2 s) and `api/control` (the pad: a Jev decision model on CITY_JEV_URL, else the fastest Vultr model answering the same
-three questions; back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
+2 s) and `api/control` (the pad: a Jev decision model on CITY_JEV_URL replies with raw inputs, else the fastest Vultr model
+with the same prompt; back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
 behaviour can be studied afterwards.
 The page is public while the key is not, so spend is bounded here: 2 plan/decide calls/s per session, 4/s per IP,
 6 control calls/s per session, 15 minutes of AI per session and a daily cap that counts Vultr calls only (Jev is ours);
@@ -36,6 +36,7 @@ MODELS = {"deepseek-v4.1-flash-1017": "none", "qwen3.8-flash-next": "none", "mim
           "glm-5.3-flash": "low", "minimax-m3.1-flash": "low"}
 DEFAULT = FLASH = next(iter(MODELS))
 PER_SESSION_HZ, PER_IP_HZ, CONTROL_HZ = 2, 4, 6
+JEV_LANES = 3   # the test llama-server runs 3 slots (-np 3): three control calls in flight, staggered, triple the input rate
 SESSION_AI_S = 15 * 60
 DAILY_CAP = int(os.environ.get("CITY_DAILY_CAP", "8000"))
 MAX_FRAME_B64, MAX_STATE = 200_000, 6000
@@ -178,25 +179,24 @@ async def decide(request: Request):
 
 @app.post("/api/control")
 async def control(request: Request):
-    """The pad for the next moment: Jev when CITY_JEV_URL answers, else the flash model; `by` is the HUD label."""
+    """The raw inputs for the next moment: Jev when CITY_JEV_URL answers, else the flash model; `by` is the HUD label,
+    `lanes` how many of these calls the browser may keep in flight (Jev's llama-server slots; one for a paid model)."""
     body = await _json(request)
     sid, frame, state = _read(body, ("frame_no",))
-    if not isinstance(state.get("h"), (int, float)) or "driving" not in state:
+    if "driving" not in state:
         raise HTTPException(400, "bad request")
     await _admit(request, sid, "control", CONTROL_HZ, per_ip=False)
-    intent, t0, by = _text(body, "intent", 80), time.monotonic(), None
+    plan, t0, by = {k: _text(body, k, 120) for k in ("goal", "step", "intent")}, time.monotonic(), None
     if driver.JEV_URL:
         try:
-            probs = await asyncio.to_thread(driver.jev, frame, state, intent)
+            inputs = await asyncio.to_thread(driver.jev, frame, state, plan)
             by = "Jev on PC (test)"
         except Exception as e:
             print(f"control: jev failed: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
     if by is None:
-        probs, _, _, m = await _vultr(FLASH, driver.flash, frame, state, intent)
+        inputs, _, _, m = await _vultr(FLASH, driver.flash, frame, state, plan)
         by = f"{m} (Jev offline)"
-    best, odds = driver.top(probs)
-    pad, taps = driver.pad_from(state, best)
-    return {"pad": pad, "taps": taps, "answers": best, "odds": odds, "by": by, "ms": round((time.monotonic() - t0) * 1000), "frame": body["frame_no"]}
+    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by.startswith("Jev") else 1, "ms": round((time.monotonic() - t0) * 1000), "frame": body["frame_no"]}
 
 
 @app.get("/api/models")

@@ -1,4 +1,4 @@
-"""Backend checks without a model call: bad input, the rate and spend limits, upstream failure, reply parsing, the pad mapping.
+"""Backend checks without a model call: bad input, the rate and spend limits, upstream failure, reply parsing, the raw inputs.
 
 Runs the real app on a spare loopback port in this process so the model call can be stubbed.
 Run: .venv/bin/python test/app_test.py
@@ -6,7 +6,6 @@ Run: .venv/bin/python test/app_test.py
 import base64
 import io
 import json
-import math
 import os
 import sys
 import threading
@@ -63,7 +62,7 @@ for ep in ("plan", "decide", "control"):
     ok(f"{ep}: bad base64 -> 400", req(f"/api/{ep}", {"session": "a", "frame": "***", "state": {}})[0] == 400)
     ok(f"{ep}: oversized state -> 400", req(f"/api/{ep}", {"session": "a", "frame": fr, "state": {"x": "y" * 7000}})[0] == 400)
     ok(f"{ep}: oversized frame -> 400", req(f"/api/{ep}", {"session": "a", "frame": "A" * 200004, "state": {}})[0] == 400)
-ok("control without heading -> 400", req("/api/control", {"session": "a", "frame": fr, "state": {"driving": False}, "frame_no": 1})[0] == 400)
+ok("control without the on-foot/driving flag -> 400", req("/api/control", {"session": "a", "frame": fr, "state": {"kmh": 0}, "frame_no": 1})[0] == 400)
 
 real_key, env_key = driver.KEY_FILE, os.environ.pop("VULTR_INFERENCE_KEY", None)
 driver.KEY_FILE = real_key.with_name("no-such-key")
@@ -85,18 +84,19 @@ r = req("/api/decide", {"session": "s1", "frame": fr, "state": st, "goal": "g", 
 ok("third plan/decide call in a second -> 429 slow down", r[0] == 429 and "slow" in r[1], r)
 ok("plan and decide logged with their level", sorted(x[0] for x in A.db.execute("SELECT level FROM plans WHERE session='s1'")) == ["decide", "plan"])
 
-cs = {"driving": False, "h": 0.0, "facing": "N", "kmh": 0}
-driver.JEV_URL = "http://jev"
-driver.jev = lambda f, s, i: {"move": {"forward": .7, "left": .3}, "aim": {"hold": 1.0}, "button": {"punch": .6, "none": .4}}
-r = req("/api/control", {"session": "c1", "frame": fr, "state": cs, "intent": "punch ped2", "frame_no": 7})
+cs = {"driving": False, "kmh": 0}
+foot = {"move": [0.0, 1.0], "yaw": 0.2, "buttons": ["punch"]}
+driver.JEV_URL, real_jev = "http://jev", driver.jev
+driver.jev = lambda f, s, p: foot
+r = req("/api/control", {"session": "c1", "frame": fr, "state": cs, "goal": "g", "step": "rob ped2", "intent": "rob ped2", "frame_no": 7})
 c = json.loads(r[1])
-ok("control via Jev: pad, label, odds, no Vultr spend", r[0] == 200 and c["by"] == "Jev on PC (test)" and c["pad"]["punch"] and c["pad"]["mz"] == 1 and c["odds"]["move"] == 0.7 and c["frame"] == 7 and A.daily["calls"] == 2, r)
-driver.jev = lambda f, s, i: (_ for _ in ()).throw(OSError("tunnel down"))
-driver.flash = lambda m, f, s, i, e: ({"steer": {"left": 1.0}, "pedals": {"brake": 1.0}, "button": {"get out": 1.0}}, 3, 5)
-r = req("/api/control", {"session": "c1", "frame": fr, "state": {"driving": True, "h": 1.0}, "intent": "stop", "frame_no": 8})
+ok("control via Jev: its raw inputs untouched, label, lanes, no Vultr spend", r[0] == 200 and c["by"] == "Jev on PC (test)" and c["inputs"] == foot and c["lanes"] == 3 and c["frame"] == 7 and A.daily["calls"] == 2, r)
+driver.jev = lambda f, s, p: (_ for _ in ()).throw(OSError("tunnel down"))
+driver.flash = lambda m, f, s, p, e: ({"throttle": 0.0, "brake": 1.0, "steer": 0.0, "buttons": ["exit"]}, 3, 5)
+r = req("/api/control", {"session": "c1", "frame": fr, "state": {"driving": True}, "intent": "stop", "frame_no": 8})
 c = json.loads(r[1])
-ok("Jev down -> flash fallback, labelled, counted against the cap", r[0] == 200 and c["by"].endswith("(Jev offline)") and c["pad"]["brake"] == 1 and c["pad"]["enter"] and c["taps"] == ["enter"] and A.daily["calls"] == 3, r)
-driver.jev = lambda f, s, i: {"move": {"forward": 1.0}, "aim": {"hold": 1.0}, "button": {"none": 1.0}}
+ok("Jev down -> flash fallback, labelled, one lane, counted against the cap", r[0] == 200 and c["by"].endswith("(Jev offline)") and c["inputs"]["brake"] == 1 and c["inputs"]["buttons"] == ["exit"] and c["lanes"] == 1 and A.daily["calls"] == 3, r)
+driver.jev = lambda f, s, p: foot
 r = req("/api/control", {"session": "c2", "frame": fr, "state": cs, "intent": "", "frame_no": 1})
 ok("daily cap stops the fallback, not Jev", r[0] == 200 and A.daily["calls"] == 3, r)
 time.sleep(1.1)
@@ -116,14 +116,14 @@ for text, want in [('{"intent":"x","target":"car 3; drop"}', (None, "doing")), (
         got = None
     ok("parse_decide " + text[:34], got == want, got)
 ok("parse_plan rejects a plan without steps", _raises(driver.parse_plan, '{"goal":"x","steps":[]}'))
-ok("a stick for every option", all(isinstance(driver.pad_from({"driving": q is driver.IN_CAR, "h": 2.0}, {k: v["criteria"][i] for k, v in q.items()})[0], dict)
-                                   for q in (driver.ON_FOOT, driver.IN_CAR) for i in range(3)))
-fwd = driver.pad_from({"driving": False, "h": 1.0}, {"move": "left", "aim": "slightly right", "button": "none"})[0]
-ok("left of the nose is +90 degrees; aim right is negative", abs(fwd["mx"] - math.sin(1.0 + math.pi / 2)) < 1e-3 and fwd["look"] < 0, fwd)
+ok("read_inputs: on foot, clamped, unknown buttons dropped", driver.read_inputs('{"move":[-3,1],"yaw":0.5,"buttons":["fire","fly"]}', False) == {"move": [-1.0, 1.0], "yaw": 0.5, "buttons": ["fire"]})
+ok("read_inputs: in a car", driver.read_inputs('{"throttle":-1,"brake":0,"steer":0.2,"buttons":["handbrake"]}', True) == {"throttle": -1.0, "brake": 0.0, "steer": 0.2, "buttons": ["handbrake"]})
+ok("read_inputs: car inputs on foot -> error", _raises(driver.read_inputs, '{"throttle":1,"brake":0,"steer":0,"buttons":[]}', False))
+
 
 class _Reply:
-    def __init__(self, top):
-        self.body = json.dumps({"choices": [{"logprobs": {"content": [{"top_logprobs": [{"token": k, "logprob": v} for k, v in top.items()]}]}}]}).encode()
+    def __init__(self, text):
+        self.body = json.dumps({"choices": [{"message": {"content": text}}]}).encode()
 
     def __enter__(self):
         return io.BytesIO(self.body)
@@ -132,15 +132,14 @@ class _Reply:
         return False
 
 
-real_open = driver.urllib.request.urlopen
-q = driver.ON_FOOT["aim"]
-for name, top, want in [("unknown (H) -> hold", {"H": -0.1, "A": -6}, "hold"), ("A -> hard left", {"A": -0.1, "H": -5}, "hard left")]:
-    driver.urllib.request.urlopen = lambda req, timeout, top=top: _Reply(top)
-    p = driver._letters_one(fr, {}, "x", q, 1)
-    ok("jev letters: " + name, max(p, key=p.get) == want and abs(sum(p.values()) - 1) < 1e-6, p)
-driver.urllib.request.urlopen = lambda req, timeout: _Reply({"Z": -1})
-ok("jev letters: no option code at all -> error", _raises(driver._letters_one, fr, {}, "x", q, 1))
+real_open, sent = driver.urllib.request.urlopen, []
+driver.urllib.request.urlopen = lambda req, timeout: sent.append(json.loads(req.data)) or _Reply('{"move":[1,0],"yaw":-0.5,"buttons":["sprint"]}')
+got = real_jev(fr, cs, {"goal": "g", "step": "steal car3", "intent": "steal car3"})
+ok("jev: one grammar-constrained call, constant system prompt first, plan + state after the frame",
+   got == {"move": [1.0, 0.0], "yaw": -0.5, "buttons": ["sprint"]} and len(sent) == 1 and sent[0]["grammar"] == driver.GRAMMAR[False]
+   and sent[0]["messages"][0]["content"] == driver.CONTROL_SYSTEM and "steal car3" in sent[0]["messages"][1]["content"][1]["text"], sent)
 driver.urllib.request.urlopen = real_open
+ok("no movement verbs or compass targets in what the planner may return", not any(w in driver.DECIDE_SYSTEM.split("Reply with")[1] for w in ('"NE"', "walk", "drive ", "aim at")))
 
 print("FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

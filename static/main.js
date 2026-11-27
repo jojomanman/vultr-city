@@ -1,23 +1,24 @@
 /* The page: game loop, human input, HUD, and the loops that let the model play.
    One gamepad (sim.pad) is the only way to play. A human writes it from the keyboard. For the AI the only writer is a
-   controller model's answer (api/control, back to back): the browser holds the values until the next answer and lets
+   controller model's raw inputs (api/control: move stick in camera space, aim yaw, buttons, or throttle, brake, steer),
+   which go onto the pad through the same mapping as the keys; the browser holds them until the next answer and lets
    go of tapped buttons after 0.15 s, like a finger. Above it, three levels of plan (api/plan: L1 goal + L2 steps,
-   api/decide: L3 intent + a verdict on the active step) say in words what the hands should do. Nothing in this file
-   computes a stick value from a bearing: a wrong answer walks into a wall. */
+   api/decide: L3 intent + a verdict on the active step) say in words what to get done, never how to move. Nothing
+   in this file computes a stick value from a bearing: a wrong answer walks into a wall. */
 import RAPIER from './vendor/rapier.es.js';
 import { createSim, NODES, EDGES, ROAD_HW, RAIL_Z, PLACES } from './sim.js';
 import { createGfx } from './gfx.js';
 
-const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, TAP_MS = 150, params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
 const sim = await createSim(RAPIER), canvas = $('game'), gfx = await createGfx(canvas, sim);
 const session = Math.random().toString(36).slice(2, 12);
 const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false });
 const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
-/* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop's last answers */
-const AI = { model: null, busy: { plan: false, decide: false, control: false }, lastDecide: -1e9, lastPlan: -1e9, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
+/* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
+const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
-  ctl: { n: 0, applied: 0, by: '', lat: [], stamps: [], answers: null, odds: null, err: '' } };
+  ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
 window.CITY = { sim, gfx, AI };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the chase-camera frame and a north-up map with the same ids as its state ----
@@ -57,9 +58,9 @@ function frameJpeg() {   // must run right after gfx.render: the drawing buffer 
    It names a target and nothing else; the controller still works the pad. */
 function scripted() {
   const s = sim.describe(), car = s.cars.find(c => c.state !== 'wrecked'), ped = s.people.find(p => p.state === 'walking');
-  if (s.car && s.car.stolen) return { intent: 'drive to the chop shop', target: 'chop_shop' };
-  if (ped && ped.dist < 12 && s.t % 40 < 12) return { intent: 'run at the person and punch', target: ped.id };
-  return car ? { intent: `walk to the ${car.color} ${car.type} and get in`, target: car.id } : { intent: 'walk to the pier', target: 'pier' };
+  if (s.car && s.car.stolen) return { intent: 'sell this car at the chop shop', target: 'chop_shop' };
+  if (ped && ped.dist < 12 && s.t % 40 < 12) return { intent: 'knock this person out for the cash', target: ped.id };
+  return car ? { intent: `steal the ${car.color} ${car.type}`, target: car.id } : { intent: 'see the pier', target: 'pier' };
 }
 async function post(path, body, frame) {
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session, frame, ...body }) });
@@ -97,18 +98,31 @@ async function decide(now, frame) {
     else if (j.intent.verdict === 'failed' && AI.stat[AI.active]) { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; }
   } catch (e) { fail(e, now); } finally { AI.busy.decide = false; }
 }
-/* The controller: ask for the pad as soon as the last answer is applied. */
-async function control(frame) {
-  AI.busy.control = true; const c = AI.ctl, n = ++c.n, t0 = performance.now();
+/* The controller's raw inputs onto the pad. The stick is in camera space and takes the same mapping as WASD in input(). */
+function press(i) {
+  const p = idle(), h = gfx.heading, b = n => i.buttons.includes(n);
+  if ('steer' in i) { p.steer = i.steer; p.throttle = i.throttle; p.brake = i.brake; p.handbrake = b('handbrake'); p.enter = b('exit'); }
+  else {
+    const [x, y] = i.move;
+    p.mx = Math.sin(h) * y - Math.cos(h) * x; p.mz = Math.cos(h) * y + Math.sin(h) * x; p.look = -i.yaw;   // pad.look turns left when positive
+    p.run = b('sprint'); p.shoot = b('fire');
+    for (const n of ['punch', 'kick', 'jump', 'enter', 'throw', 'swap']) p[n] = b(n);
+  }
+  Object.assign(sim.pad, p);
+}
+/* The controller: `lanes` calls in flight, staggered, each with the newest frame; an answer older than the one on the pad is dropped. */
+async function control(now, frame) {
+  const c = AI.ctl, n = ++c.n; c.flying++; c.sent = now;
   try {
-    const j = await post('api/control', { state: sim.sense(AI.intent.target), intent: AI.intent.intent, frame_no: n }, frame);
-    if (sim.mode !== 'ai') return;
-    Object.assign(sim.pad, idle(), j.pad); c.applied = n;
-    for (const b of j.taps) setTimeout(() => { if (c.applied === n) sim.pad[b] = false; }, TAP_MS);
-    const now = performance.now();
-    c.by = j.by; c.answers = j.answers; c.odds = j.odds; c.err = ''; c.lat.push(Math.round(now - t0)); if (c.lat.length > 60) c.lat.shift();
-    c.stamps.push(now); while (now - c.stamps[0] > 10000) c.stamps.shift();
-  } catch (e) { c.err = String(e.message || e).slice(0, 90); await new Promise(r => setTimeout(r, 500)); } finally { AI.busy.control = false; }
+    const j = await post('api/control', { state: sim.sense(AI.intent.target), goal: AI.goal, step: stepNote().active, intent: AI.intent.intent, frame_no: n }, frame);
+    c.lanes = j.lanes;
+    if (sim.mode !== 'ai' || n < c.applied) return;
+    press(j.inputs); c.applied = n;
+    setTimeout(() => { if (c.applied === n) for (const b of TAPS) sim.pad[b] = false; }, TAP_MS);
+    const at = performance.now();
+    c.by = j.by; c.inputs = j.inputs; c.err = ''; c.lat.push(Math.round(at - now)); if (c.lat.length > 60) c.lat.shift();
+    c.stamps.push(at); while (at - c.stamps[0] > 10000) c.stamps.shift();
+  } catch (e) { c.err = String(e.message || e).slice(0, 90); c.sent = now + 500; } finally { c.flying--; }
 }
 /* What counts as a big event: knocked out, a car wrecked under me, a car sold. */
 function bigEvent() {
@@ -119,7 +133,7 @@ function bigEvent() {
 }
 function brain(now) {
   const due = {
-    control: !AI.busy.control,
+    control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > (med(AI.ctl.lat) || 600) / AI.ctl.lanes,
     decide: !AI.busy.decide && AI.plan && now - AI.lastDecide > DECIDE_EVERY,
     plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || now - AI.lastPlan > PLAN_EVERY),
   };
@@ -128,7 +142,7 @@ function brain(now) {
   const frame = frameJpeg();
   if (due.plan) plan(now, frame, !AI.plan ? 'start' : AI.event ? 'event: ' + AI.event : AI.failed ? 'step failed' : AI.active >= AI.plan.steps.length ? 'steps done' : 'refresh');
   if (due.decide) decide(now, frame);
-  if (due.control) control(frame);
+  if (due.control) control(now, frame);
 }
 
 // ---- a human plays: the same pad, written from the keyboard ----
@@ -161,9 +175,11 @@ fetch('api/models').then(r => r.json()).then(j => { $('model').innerHTML = j.mod
 
 // ---- HUD ----
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])), med = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
-/* The pad as text: proof on screen that the AI plays through sticks, pedals and buttons only. */
+/* What is on the controls, as text: the controller model's raw inputs exactly as it sent them, or the human's pad. */
 function padText() {
-  const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
+  const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), i = sim.mode === 'ai' && AI.ctl.inputs;
+  if (i) return ('steer' in i ? `throttle ${i.throttle}  brake ${i.brake}  steer ${i.steer}` : `move [${i.move}]  yaw ${i.yaw}`) + `  [${i.buttons.join(' ')}]`;
+  const held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
   if (sim.player.state === 'driving') return `throttle ${n(pad.throttle)}  brake ${n(pad.brake)}  steer ${n(pad.steer)}  ${held}`;
   return `stick ${n(pad.mx)},${n(pad.mz)}${pad.run ? ' run' : ''}  aim ${n(pad.look)}  ${held}`;
 }

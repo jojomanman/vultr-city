@@ -495,22 +495,19 @@ export async function createSim(R, { seed = 7 } = {}) {
   }
   /* What the controller model is shown with every question. The AI's only senses, in the words a pad player has:
      the one thing the plan named (bearing off the nose and off the aim, distance), free metres on four sides and own state.
-     No route, no map, no stick values. "h" is the raw heading the pad mapping needs; the model never sees it. */
+     No route, no map, no stick values, no compass. */
   const COMPASS = Object.fromEntries(DIRS.map((d, i) => [d.toLowerCase(), Math.atan2(Math.sin(i * Math.PI / 4), -Math.cos(i * Math.PI / 4))]));
   const sight = (o, h, y, max) => world.castRay(new R.Ray({ x: o.x, y: o.y + y, z: o.z }, { x: Math.sin(h), y: 0, z: Math.cos(h) }), max, true, undefined, grp(0xffff, G_WORLD))?.timeOfImpact ?? max;
   const off = a => { const d = Math.round(wrap(a) * 180 / Math.PI); return Math.abs(d) < 3 ? 'ahead' : `${Math.abs(d)} deg ${d < 0 ? 'left' : 'right'}`; };   // a target at a larger heading than the nose is on the left
   sim.sense = target => {
     const P = sim.player, c = P.state === 'driving' ? P.car : null, o = c || P, key = String(target ?? '').toLowerCase(), t = resolve(key);
     const free = a => Math.round(sight(o, o.h + a, c ? 0.2 : 1, 30));
-    const s = { h: o.h, driving: !!c, facing: compass(Math.sin(o.h), Math.cos(o.h)), aim: compass(Math.sin(P.aim), Math.cos(P.aim)), kmh: Math.round((c ? c.speed : P.v) * 3.6),
+    const s = { driving: !!c, kmh: Math.round((c ? c.speed : P.v) * 3.6),
       free: { ahead: free(0), left: free(Math.PI / 2), right: free(-Math.PI / 2), behind: free(Math.PI) }, hp: Math.round(Math.max(0, P.hp)), weapon: P.weapon || 'fists', target: null };
-    if (!t && !(key in COMPASS)) return s;
-    let want, dist = null, kind = 'compass';
-    if (t) {
-      const q = t.kind === 'ped' ? t.ped : t.kind === 'barrel' ? t.barrel : t.kind === 'car' ? (c ? t.car : door(t.car, P)) : c ? { x: t.place.road[0], z: t.place.road[1] } : t.place;
-      kind = t.kind === 'car' && t.car === c ? 'own car' : t.kind; want = Math.atan2(q.x - o.x, q.z - o.z); dist = Math.round(hyp(q.x - o.x, q.z - o.z));
-    } else want = COMPASS[key];
-    s.target = { id: key, kind, dist, nose: off(o.h - want), aim: off(P.aim - want) };
+    if (!t) return s;
+    const q = t.kind === 'ped' ? t.ped : t.kind === 'barrel' ? t.barrel : t.kind === 'car' ? (c ? t.car : door(t.car, P)) : c ? { x: t.place.road[0], z: t.place.road[1] } : t.place;
+    const want = Math.atan2(q.x - o.x, q.z - o.z);
+    s.target = { id: key, kind: t.kind === 'car' && t.car === c ? 'own car' : t.kind, dist: Math.round(hyp(q.x - o.x, q.z - o.z)), nose: off(o.h - want), aim: off(P.aim - want) };
     return s;
   };
   function playerStep(P) {
