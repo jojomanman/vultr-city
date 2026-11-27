@@ -170,4 +170,25 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
     check('map is open: park trees, plaza fountain, fewer buildings', sim.map.trees.length > 15 && sim.map.buildings.length < 24 && fenceCount > 20, `${sim.map.buildings.length} buildings`);
   }
 }
+{ // people: head count, roles, talking pairs, shoppers, reactions
+  const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving'), role = r => sim.peds.filter(p => p.role === r);
+  check('30 people on foot, in every role', foot().length === 30 && role('talker').length === 6 && role('shopper').length > 0 && role('jogger').length > 0 && role('route').length > 0, ['talker', 'shopper', 'jogger', 'route'].map(r => r + ' ' + role(r).length).join(', '));
+  const pair = role('talker').slice(0, 2), at = pair.map(p => [p.x, p.z]);
+  const shoppers = role('shopper'), stops = new Set(), resumed = new Set();
+  run(sim, 40, () => { for (const p of shoppers) { if (p.state === 'shop') stops.add(p.id); else if (stops.has(p.id)) resumed.add(p.id); } });
+  const [a, b] = pair, yawTo = (p, q) => Math.abs(Math.atan2(Math.sin(Math.atan2(q.x - p.x, q.z - p.z) - p.h), Math.cos(Math.atan2(q.x - p.x, q.z - p.z) - p.h)));
+  check('a talking pair stays put and faces each other', pair.every((p, i) => p.state === 'chat' && Math.hypot(p.x - at[i][0], p.z - at[i][1]) < 0.5) && yawTo(a, b) < 0.4 && yawTo(b, a) < 0.4, `moved ${pair.map((p, i) => Math.hypot(p.x - at[i][0], p.z - at[i][1]).toFixed(2))}`);
+  check('a shopper stops at a window, then walks on', stops.size > 0 && [...stops].some(id => resumed.has(id)), `${stops.size} stopped, ${resumed.size} resumed`);
+}
+{
+  const sim = await createSim(RAPIER); sim.mode = 'human'; run(sim, 1);
+  const P = sim.player, v = sim.peds.find(p => p.role === 'route' && !p.tough && p.state === 'walk');
+  P.body.setTranslation({ x: v.x + 20, y: 0.2, z: v.z }, true); sim.step(); P.aim = P.h = Math.PI / 2;   // fires away east: nobody is hit
+  const others = sim.peds.filter(p => p !== v && p.state === 'walk' && !p.tough && Math.hypot(p.x - P.x, p.z - P.z) < 35).length;
+  sim.pad.shoot = true; sim.step(); sim.pad.shoot = false; run(sim, 0.2);
+  check('a shot 20 m away makes people run from it', v.state === 'flee' && v.fear && sim.stats.kos === 0, `${v.state}, ${others + 1} non-tough within 35 m`);
+  const w = sim.peds.find(p => p.role === 'route' && p.state === 'walk' && p !== v && !p.tough);
+  P.body.setTranslation({ x: w.x + 3, y: 0.2, z: w.z }, true); run(sim, 0.1);
+  check('a drawn gun at 3 m makes a person back off', w.state === 'back' || w.state === 'flee', w.state);
+}
 process.exit(failed ? 1 : 0);
