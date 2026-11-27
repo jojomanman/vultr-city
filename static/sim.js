@@ -6,8 +6,25 @@
    a car's left side is local +x. */
 import { control as control0 } from './controller0.js';
 
-export const ROAD_HW = 7.5, CURB = 0.13, LANE = 1.9, RAIL_Z = 61.8;
-export const NODES = [[-84, -48], [0, -48], [84, -48], [-84, 48], [0, 48], [84, 48]];
+export const ROAD_HW = 7.5, CURB = 0.13, LANE = 1.9;
+/* The layout below is authored on the round-4 grid (roads at x -84/0/84, z -48/48) and squeezed onto a tighter one
+   (Jonas 27 Nov: "more compact with the same amount of stuff around, so players meet easily"). Anything within a
+   sidewalk of a road centre keeps its distance to that road, so lanes, curbs, kiosks and shop fronts line up as before;
+   the blocks between roads shrink and everything beyond the outer roads moves in rigidly. */
+const BAND = ROAD_HW + 4, GRID_X = [[-84, -62], [0, 0], [84, 62]], GRID_Z = [[-48, -38], [48, 38]];
+const squeeze1 = (v, grid) => {
+  for (let i = 0; i < grid.length; i++) {
+    const [f, t] = grid[i];
+    if (v > f + BAND) continue;
+    if (v >= f - BAND || !i) return v + t - f;
+    const [f0, t0] = grid[i - 1], k = (v - f0 - BAND) / (f - f0 - 2 * BAND);
+    return t0 + BAND + k * (t - t0 - 2 * BAND);
+  }
+  return v + grid.at(-1)[1] - grid.at(-1)[0];
+};
+export const sqx = x => squeeze1(x, GRID_X), sqz = z => squeeze1(z, GRID_Z), sq = (x, z) => [sqx(x), sqz(z)];
+export const RAIL_Z = sqz(61.8), EDGE_X = sqx(96);
+export const NODES = [[-84, -48], [0, -48], [84, -48], [-84, 48], [0, 48], [84, 48]].map(([x, z]) => sq(x, z));
 export const EDGES = [[0, 1], [1, 2], [3, 4], [4, 5], [0, 3], [1, 4], [2, 5]];
 const ADJ = NODES.map((_, i) => EDGES.filter(e => e.includes(i)).map(e => (e[0] === i ? e[1] : e[0])));
 /* Handling per type (test/handling.mjs prints what it adds up to): k = spring rate per kg, roll = how high the weight
@@ -26,7 +43,7 @@ export const PLACES = [
   { name: 'hotel', label: 'Hotel Coral', x: -93.5, z: 20, road: [-84, 20] },
   { name: 'noodle_bar', label: 'Noodle bar', x: 9.5, z: 4, road: [0, 4] },
   { name: 'arcade', label: 'Arcade', x: 93.5, z: -12, road: [84, -12] },
-];
+].map(p => ({ ...p, x: sqx(p.x), z: sqz(p.z), road: sq(...p.road) }));
 const COLORS = ['red', 'white', 'black', 'silver', 'blue', 'yellow', 'green', 'orange', 'teal', 'purple'];
 const SUSP_REST = 0.30, DT = 1 / 60;
 const G_WORLD = 1, G_CAR = 2, G_PED = 4, G_RAG = 8;
@@ -65,6 +82,7 @@ export function buildMap(seed = 7) {
   const rnd = mulberry(seed), buildings = [], lamps = [], palms = [];
   const split = (a, b, n) => { const cuts = [a]; for (let i = 1; i < n; i++) cuts.push(a + (b - a) * (i + (rnd() - 0.5) * 0.3) / n); cuts.push(b); return cuts; };
   const fill = (xs, zs, hMin, hMax) => {
+    xs = xs.map(sqx); zs = zs.map(sqz);
     for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < zs.length - 1; j++) {
       const tower = rnd() < 0.22;
       buildings.push({ x: (xs[i] + xs[i + 1]) / 2, z: (zs[j] + zs[j + 1]) / 2, w: xs[i + 1] - xs[i], d: zs[j + 1] - zs[j],
@@ -77,21 +95,22 @@ export function buildMap(seed = 7) {
   fill(split(-117.5, 117.5, 9), [-81.5, -59.5], 18, 52);
   for (const s of [-1, 1]) fill(s < 0 ? [-117.5, -95.5] : [95.5, 117.5], split(-59.5, 84, 6), 18, 56);
   const keep = b => PLACES.some(p => Math.abs(p.x - b.x) < b.w / 2 + 4 && Math.abs(p.z - b.z) < b.d / 2 + 4);
-  const drop = [[11, 40, -37, -12], [11, 40, 12, 37], [40, 73, -12, 12], [-118, -95, -12, 4], [95, 118, 36, 85], [-60, -10, -82, -59], [38, 72, -82, -59]];   // park edge, plaza, alleys, lots
+  const drop = [[11, 40, -37, -12], [11, 40, 12, 37], [40, 73, -12, 12], [-118, -95, -12, 4], [95, 118, 36, 85], [-60, -10, -82, -59], [38, 72, -82, -59]].map(([x0, x1, z0, z1]) => [sqx(x0), sqx(x1), sqz(z0), sqz(z1)]);   // park edge, plaza, alleys, lots
   const thin = buildings.filter(b => keep(b) || !drop.some(([x0, x1, z0, z1]) => b.x > x0 && b.x < x1 && b.z > z0 && b.z < z1));
   buildings.length = 0; buildings.push(...thin);
-  for (const b of buildings) if (keep(b) && b.x > 10 && b.x < 40 && b.z > -12 && b.z < 12) { b.w = 14; b.x = 18.5; }   // noodle bar: a kiosk on the plaza edge
-  const park = { x0: -72, x1: -12, z0: -36, z1: 36 }, plaza = { x0: 12, x1: 72, z0: -36, z1: 36 }, trees = [];
+  for (const b of buildings) if (keep(b) && b.x > 10 && b.x < sqx(40) && b.z > sqz(-12) && b.z < sqz(12)) { b.w = sqx(25.5) - 11.5; b.x = 11.5 + b.w / 2; }   // noodle bar: a kiosk on the plaza edge
+  const r = Math.round, park = { x0: r(sqx(-72)), x1: -12, z0: r(sqz(-36)), z1: r(sqz(36)) }, plaza = { x0: 12, x1: r(sqx(72)), z0: park.z0, z1: park.z1 }, trees = [];   // whole metres: world.js writes them into a shader
+  const parkX = (park.x0 + park.x1) / 2, fountain = { x: (plaza.x0 + plaza.x1) / 2, z: 0, r: 3 };
   for (let i = 0; i < 26; i++) trees.push({ x: park.x0 + 4 + rnd() * (park.x1 - park.x0 - 8), z: park.z0 + 4 + rnd() * (park.z1 - park.z0 - 8), h: rnd() * 6.28, s: 0.8 + rnd() * 0.7 });
   for (const [a, b] of EDGES) {
     const A = NODES[a], B = NODES[b], horiz = A[1] === B[1], len = horiz ? B[0] - A[0] : B[1] - A[1];
-    for (let s = 20; s < len - 10; s += 22) for (const side of [-1, 1]) {
+    for (let s = 16; s < len - 8; s += 16) for (const side of [-1, 1]) {
       const off = side * (ROAD_HW + 0.9), p = horiz ? { x: A[0] + s, z: A[1] + off } : { x: A[0] + off, z: A[1] + s };
       if (roadDist(p.x, p.z) < 0.5) continue;
-      (horiz && A[1] > 0 && side > 0 && (s / 22 | 0) % 2 ? palms : lamps).push({ ...p, h: horiz ? (side > 0 ? Math.PI : 0) : (side > 0 ? -Math.PI / 2 : Math.PI / 2) });
+      (horiz && A[1] > 0 && side > 0 && (s / 16 | 0) % 2 ? palms : lamps).push({ ...p, h: horiz ? (side > 0 ? Math.PI : 0) : (side > 0 ? -Math.PI / 2 : Math.PI / 2) });
     }
   }
-  for (let x = -88; x <= 88; x += 16) palms.push({ x: x + (rnd() - 0.5) * 3, z: 60.4, h: rnd() * 6.28 });
+  for (let x = -88; x <= 88; x += 16) palms.push({ x: sqx(x + (rnd() - 0.5) * 3), z: RAIL_Z - 1.4, h: rnd() * 6.28 });
   const props = [];   // breakables: glass panes (tx, tz = along the pane), crates, fence segments, hydrants; lamps are map.lamps
   let nPane = 0;
   for (const b of buildings) for (const [nx, nz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -99,13 +118,13 @@ export function buildMap(seed = 7) {
     if (width < 9 || roadDist(b.x + nx * (b.w / 2 + 5), b.z + nz * (b.d / 2 + 5)) > 1.5 || nPane++ % 2) continue;
     props.push({ kind: 'glass', x: b.x + nx * (b.w / 2 + 0.12), z: b.z + nz * (b.d / 2 + 0.12), tx: nz, tz: nx, w: 4.4, h: 3 });
   }
-  for (const [x, z] of [[-30, -38.3], [30, 38.3]]) for (const [dx, dz, tx, tz, w] of [[0, z > 0 ? 1 : -1, 1, 0, 3], [-1.5, 0, 0, 1, 1.6], [1.5, 0, 0, 1, 1.6]]) props.push({ kind: 'glass', x: x + dx, z: z + dz, tx, tz, w, h: 2.3 });
-  for (const [x, z] of [[30, -20], [31, -20.6], [30.5, -20.1], [58, 5], [59, 5.7], [20, 25], [45, -8], [60, -10], [48, -64], [49, -64.7], [57, -62], [58, -62.7], [10, 58], [-50, 58], [70, 58], [71, 58.8], [-20, 58.5]]) props.push({ kind: 'crate', x, z });
-  for (let x = -70; x <= -14; x += 4) if (Math.abs(x + 42) > 4) for (const z of [-35.6, 35.6]) props.push({ kind: 'fence', x: x + 2, z, tx: 1, tz: 0 });
+  for (const [x, z] of [sq(-30, -38.3), sq(30, 38.3)]) for (const [dx, dz, tx, tz, w] of [[0, z > 0 ? 1 : -1, 1, 0, 3], [-1.5, 0, 0, 1, 1.6], [1.5, 0, 0, 1, 1.6]]) props.push({ kind: 'glass', x: x + dx, z: z + dz, tx, tz, w, h: 2.3 });
+  for (const [x, z] of [[30, -20], [31, -20.6], [30.5, -20.1], [58, 5], [59, 5.7], [20, 25], [45, -8], [60, -10], [48, -64], [49, -64.7], [57, -62], [58, -62.7], [10, 58], [-50, 58], [70, 58], [71, 58.8], [-20, 58.5]]) props.push({ kind: 'crate', x: sqx(x), z: sqz(z) });
+  for (let x = park.x0 + 2; x <= park.x1 - 6; x += 4) if (Math.abs(x + 2 - parkX) > 2) for (const z of [park.z0 + 0.4, park.z1 - 0.4]) props.push({ kind: 'fence', x: x + 2, z, tx: 1, tz: 0 });
   lamps.forEach((l, i) => { if (i % 3 === 0 && props.filter(p => p.kind === 'hydrant').length < 8) props.push({ kind: 'hydrant', x: l.x + Math.cos(l.h) * 2.5, z: l.z - Math.sin(l.h) * 2.5 }); });
   // plaza benches, h = the way a sitter faces: four round the fountain, two on the kiosk side
-  for (const [x, z, h] of [[42, -7.5, 0], [42, 7.5, Math.PI], [34.5, 0, Math.PI / 2], [49.5, 0, -Math.PI / 2], [28, -12, Math.PI / 2], [28, 12, Math.PI / 2]]) props.push({ kind: 'bench', x, z, h, tx: Math.cos(h), tz: -Math.sin(h) });
-  return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x + 42) > 3 || Math.abs(t.z) > 3), park, plaza, props, fountain: { x: 42, z: 0, r: 3 } };
+  for (const [x, z, h] of [[fountain.x, -7.5, 0], [fountain.x, 7.5, Math.PI], [fountain.x - 7.5, 0, Math.PI / 2], [fountain.x + 7.5, 0, -Math.PI / 2], [sqx(28), sqz(-12), Math.PI / 2], [sqx(28), sqz(12), Math.PI / 2]]) props.push({ kind: 'bench', x, z, h, tx: Math.cos(h), tz: -Math.sin(h) });
+  return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x - parkX) > 3 || Math.abs(t.z) > 3), park, plaza, props, fountain };
 }
 
 /* Right-hand traffic: the lane from node a to node b runs LANE to the right of the centre line, between the two stop lines. */
@@ -124,7 +143,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
 
   // ---- static world -------------------------------------------------------------------------------------
   {
-    const X0 = -130, X1 = 130, Z0 = -90, Z1 = 90, nx = (X1 - X0) * 2, nz = (Z1 - Z0) * 2, hts = new Float32Array((nx + 1) * (nz + 1));
+    const X0 = -104, X1 = 104, Z0 = -80, Z1 = 80, nx = (X1 - X0) * 2, nz = (Z1 - Z0) * 2, hts = new Float32Array((nx + 1) * (nz + 1));
     for (let j = 0; j <= nx; j++) for (let i = 0; i <= nz; i++) hts[i + j * (nz + 1)] = groundH(X0 + j / 2, Z0 + i / 2);
     world.createCollider(R.ColliderDesc.heightfield(nz, nx, hts, { x: X1 - X0, y: 1, z: Z1 - Z0 }).setFriction(1).setCollisionGroups(grp(G_WORLD, 0xffff)));
     const box = (x, y, z, hx, hy, hz) => world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(0.3).setCollisionGroups(grp(G_WORLD, 0xffff)));
@@ -133,9 +152,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of map.palms) box(p.x, 3, p.z, 0.2, 3, 0.2);
     for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
     box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
-    box(0, CURB + 0.55, RAIL_Z, 96, 0.55, 0.08);
+    box(0, CURB + 0.55, RAIL_Z, EDGE_X, 0.55, 0.08);
   }
-  const blocked = (x, z, pad = 0.5) => map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad) || Math.abs(x) > 95 || z < -59 || z > RAIL_Z - 0.4;
+  const blocked = (x, z, pad = 0.5) => map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad) || Math.abs(x) > EDGE_X - 1 || z < sqz(-59) || z > RAIL_Z - 0.4;
   const clearLine = (ax, az, bx, bz) => {   // segment against every building footprint, grown by a shoulder width
     const dx = bx - ax, dz = bz - az;
     return !map.buildings.some(b => {
@@ -300,7 +319,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   }
 
   // ---- people -------------------------------------------------------------------------------------------
-  const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]];
+  const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]].map(L => L.map(([x, z]) => sq(x, z)));
   function makePed(x, z, isPlayer, id = 'you') {
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, groundH(x, z) + 0.02, z).lockRotations().setCanSleep(false));
     world.createCollider(R.ColliderDesc.capsule(0.55, 0.28).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
@@ -594,7 +613,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const nearestWp = p => { const L = LOOPS[p.loop]; let b = 0; L.forEach((w, i) => { if (hyp(w[0] - p.x, w[1] - p.z) < hyp(L[b][0] - p.x, L[b][1] - p.z)) b = i; }); return b; };
   const STATE_WORDS = { jog: 'hurrying', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you', call: 'calling the cops', sit: 'sitting on a bench', queue: 'queueing at the noodle bar' };
   const CALM = new Set(['walk', 'jog', 'shop', 'chat', 'sit', 'queue']);
-  const QUEUE = [[10.6, 4], [10.6, 5.1], [10.6, 6.2], [10.6, 7.3]];   // the noodle bar counter, then the line along the kiosk wall
+  const QUEUE = [[10.6, 4], [10.6, 5.1], [10.6, 6.2], [10.6, 7.3]].map(([x, z]) => sq(x, z));   // the noodle bar counter, then the line along the kiosk wall
   /* A sitter takes the nearest free bench, a diner the noodle-bar line (four at most); both walk on for a while after. */
   function takeBench(p) {
     const b = sim.benches.filter(b => !b.by && !b.gone).sort((a, b) => hyp(a.x - p.x, a.z - p.z) - hyp(b.x - p.x, b.z - p.z))[0];
@@ -756,7 +775,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   sim.join = (id, name = id, slot = [...Array(256).keys()].find(n => !sim.players.some(q => q.slot === n))) => {
     const old = sim.players.find(q => q.id === id), k = sim.players.length, a = slot * 2.4, r = 6 + slot % 8;   // the shared city drops you in a ring round the plaza fountain, where everyone else lands too
     if (old) return old;
-    const q = solo ? makePed(-88 + (k % 6) * 1.6, 30 - Math.floor(k / 6 % 8) * 1.6, true, id) : makePed(map.fountain.x + Math.sin(a) * r, map.fountain.z + Math.cos(a) * r, true, id);
+    const q = solo ? makePed(sqx(-88) + (k % 6) * 1.6, sqz(30) - Math.floor(k / 6 % 8) * 1.6, true, id) : makePed(map.fountain.x + Math.sin(a) * r, map.fountain.z + Math.cos(a) * r, true, id);
     Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0 });
     sim.players.push(q);
     return q;
@@ -792,7 +811,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   }
   const types = ['sedan', 'sport', 'suv', 'sedan', 'truck', 'sedan', 'suv'];
   for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan'], [-20, 54.2, -Math.PI / 2, 'truck']])
-    makeCar(type, x, z, h, COLORS[Math.floor(rnd() * COLORS.length)]);
+    makeCar(type, sqx(x), sqz(z), h, COLORS[Math.floor(rnd() * COLORS.length)]);
   types.forEach((type, i) => {
     const e = EDGES[i % EDGES.length], l = i % 2 ? lane(e[0], e[1]) : lane(e[1], e[0]), k = 0.25 + rnd() * 0.5, x = l.s.x + l.dx * l.len * k, z = l.s.z + l.dz * l.len * k;
     const c = makeCar(type, x, z, Math.atan2(l.dx, l.dz), COLORS[Math.floor(rnd() * COLORS.length)]), d = makePed(x, z, false);
@@ -801,7 +820,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   });
   for (const c of sim.cars) if (!c.brain) applyControls(c, { handbrake: true });
   // fuel barrels in threes on the pavement edge, where traffic, parked cars and passers-by are all in reach
-  for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]])
+  for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]].map(([x, z]) => sq(x, z)))
     for (const [ox, oz] of [[0, 0], [0.75, 0], [0.37, 0.65]]) {
       if (blocked(x + ox, z + oz, 0.4)) continue;
       const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x + ox, groundH(x + ox, z + oz) + 0.47, z + oz).setAngularDamping(1));

@@ -1,6 +1,6 @@
 // The game rules without a browser: node test/sim.test.mjs. Each check prints one line; exit code 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
-import { createSim, groundH, CURB } from '../static/sim.js';
+import { createSim, groundH, CURB, sq, sqx, sqz } from '../static/sim.js';
 
 await RAPIER.init();
 let failed = 0;
@@ -13,7 +13,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('ground: road 0, sidewalk curb', groundH(0, 0) === 0 && Math.abs(groundH(-40, 0) - CURB) < 1e-6);
   const ray = (x, z) => 5 - sim.world.castRay(new RAPIER.Ray({ x, y: 5, z }, { x: 0, y: -1, z: 0 }), 20, true).timeOfImpact;
   run(sim, 3);
-  check('heightfield matches groundH', [[0.2, 0.3], [-76.2, -39.4], [20.1, 57.3], [-84.2, 30.1], [50.2, -40.3]].every(([x, z]) => Math.abs(ray(x, z) - groundH(x, z)) < 0.02), JSON.stringify([[0.2, 0.3], [-76.2, -39.4], [20.1, 57.3]].map(([x, z]) => ray(x, z).toFixed(2))));
+  check('heightfield matches groundH', [[0.2, 0.3], [-76.2, -39.4], [20.1, 57.3], [-84.2, 30.1], [50.2, -40.3]].map(([x, z]) => sq(x, z)).every(([x, z]) => Math.abs(ray(x, z) - groundH(x, z)) < 0.02), JSON.stringify([[0.2, 0.3], [-76.2, -39.4], [20.1, 57.3]].map(([x, z]) => ray(x, z).toFixed(2))));
   const c = sim.cars[0];
   check('parked car rests on its wheels', Math.abs(c.y - (c.T.clear + c.T.hy)) < 0.05 && c.up > 0.99 && Math.hypot(c.vx, c.vz) < 0.05, `y=${c.y.toFixed(3)} want ${(c.T.clear + c.T.hy).toFixed(3)}`);
   check('traffic moves and stays upright', sim.cars.filter(c => c.brain).every(c => c.up > 0.9) && sim.cars.filter(c => c.brain && Math.abs(c.speed) > 2).length >= 5, sim.cars.filter(c => c.brain).map(c => c.speed.toFixed(1)).join(' '));
@@ -29,18 +29,18 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('jump leaves the ground', top > 0.5, `top ${top.toFixed(2)} m`);
   P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true); sim.step(); tap(); run(sim, 2);
   check('enter at the door gets in', P.car === c && P.state === 'driving' && sim.stats.stolen === 1);
-  c.body.setTranslation({ x: -82, y: c.y, z: -30 }, true);
+  c.body.setTranslation({ x: sqx(-82), y: c.y, z: sqz(-30) }, true);
   pad.throttle = 1; run(sim, 4);
   check('accelerates forward (+z)', c.speed > 12 && c.z > -25, `v=${c.speed.toFixed(1)} m/s after 4 s`);
   const h0 = c.h; pad.steer = 0.5; pad.throttle = 0.3; run(sim, 0.7);
   check('steer + turns right', Math.sin(c.h - h0) < -0.05, `dh=${(c.h - h0).toFixed(2)}`);
   pad.steer = 0; pad.throttle = 0; pad.brake = 1; const v0 = c.speed; run(sim, 1);
   check('brakes', c.speed < v0 - 5, `${v0.toFixed(1)} -> ${c.speed.toFixed(1)}`);
-  pad.brake = 0; c.body.setTranslation({ x: -40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 22, y: 0, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  pad.brake = 0; c.body.setTranslation({ x: sqx(-40), y: c.y, z: sqz(-46) }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 22, y: 0, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   run(sim, 0.2); pad.steer = 1; pad.handbrake = true; let skid = 0; run(sim, 1.2, () => { skid = Math.max(skid, c.skid); });
   check('handbrake turn skids, car stays upright', skid > 0.5 && c.up > 0.8, `skid=${skid.toFixed(2)} up=${c.up.toFixed(2)}`);
   pad.handbrake = false; pad.steer = 0;
-  c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 0, y: 0, z: 25 }, true); c.dents = []; c.damage = 0;
+  c.body.setTranslation({ x: sqx(40), y: c.y, z: sqz(-46) }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 0, y: 0, z: 25 }, true); c.dents = []; c.damage = 0;
   let sev = 0; run(sim, 2, () => { for (const e of sim.events) if (e.type === 'impact') sev = Math.max(sev, e.sev); });
   check('wall crash: impact event, dent, damage', sev > 3 && c.dents.length > 0 && c.damage > 0.1, `sev=${sev.toFixed(1)} damage=${c.damage.toFixed(2)}`);
   c.damage = 0.5; c.fire = null;   // patched up: this block is about the controls, the fire is tested below
@@ -64,13 +64,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
 { // grenades, barrels, burning cars: explosions throw people, wreck cars and set each other off
   const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk'), booms = [];
   const watch = () => { for (const e of sim.events) if (e.type === 'boom') booms.push(e); };
-  P.body.setTranslation({ x: -84, y: 0.2, z: -20 }, true); sim.step(); P.aim = 0;   // on West Ave, aiming south down the road
+  P.body.setTranslation({ x: sqx(-84), y: 0.2, z: sqz(-20) }, true); sim.step(); P.aim = 0;   // on West Ave, aiming south down the road
   const toss = () => { pad.throw = true; run(sim, 0.1); pad.throw = false; };
   toss();
   check('throw: one grenade leaves the hand per press', sim.bombs.length === 1 && P.grenades === 5 && sim.bombs[0].y > 1);
   run(sim, 3, watch);
-  const range = booms[0].z + 20, put = () => { if (!mark.rag) mark.body.setTranslation({ x: -84, y: 0.2, z: -20 + range }, true); };
-  check('grenade goes off 2.2 s later, 10 to 18 m down the aim, clear of the thrower', booms.length === 1 && range > 10 && range < 18 && Math.abs(booms[0].x + 84) < 1 && P.hp === 100, `${range.toFixed(1)} m`);
+  const range = booms[0].z + 20, put = () => { if (!mark.rag) mark.body.setTranslation({ x: sqx(-84), y: 0.2, z: sqz(-20) + range }, true); };
+  check('grenade goes off 2.2 s later, 10 to 18 m down the aim, clear of the thrower', booms.length === 1 && range > 10 && range < 18 && Math.abs(booms[0].x - sqx(-84)) < 1 && P.hp === 100, `${range.toFixed(1)} m`);
   toss(); run(sim, 3, () => (put(), watch()));
   check('the next one lands on the same spot and throws the person standing there', booms.length === 2 && mark.rag && mark.hp < 60, `hp ${mark.hp.toFixed(0)}`);
   const b = sim.barrels[0], car = sim.cars[0], n0 = booms.length;
@@ -134,7 +134,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
     check('glass: a bullet shatters the pane into shards', g.gone && sim.stats.broken === 1 && sim.debris.filter(d => d.kind === 'shard').length >= 10, `${sim.debris.length} pieces`);
   }
   {
-    const sim = await fresh(), c = sim.cars[0], cr = kind(sim, 'crate').find(p => p.x === -20 && p.z === 58.5), n = sim.props.filter(p => p.kind === 'crate').length;
+    const sim = await fresh(), c = sim.cars[0], cr = kind(sim, 'crate').find(p => p.x === sqx(-20) && p.z === sqz(58.5)), n = sim.props.filter(p => p.kind === 'crate').length;
     drive(sim, c, cr.x, cr.z - 9, 0, 40); run(sim, 1.2, () => !cr.gone);
     const loot = sim.pickups[0];
     check('crate: a car breaks it into planks, drops loot, dents the car', cr.gone && sim.debris.filter(d => d.kind === 'plank').length === 4 && loot && c.damage > 0 && c.dents.length > 0 && n > 10, `loot ${loot?.kind}, damage ${c.damage.toFixed(2)}`);
@@ -168,7 +168,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
     check('debris stays capped and expires', sim.debris.length === 0 && sim.props.length > 60, `${sim.props.length} props`);
     const fenceCount = sim.props.filter(p => p.kind === 'fence').length;
     check('no prop starts inside a building', sim.props.every(p => p.kind === 'glass' || !sim.map.buildings.some(b => Math.abs(p.x - b.x) < b.w / 2 + 0.5 && Math.abs(p.z - b.z) < b.d / 2 + 0.5)));
-    check('map is open: park trees, plaza fountain, fewer buildings', sim.map.trees.length > 15 && sim.map.buildings.length < 24 && fenceCount > 20, `${sim.map.buildings.length} buildings`);
+    check('map is open: park trees, plaza fountain, fewer buildings', sim.map.trees.length > 15 && sim.map.buildings.length < 24 && fenceCount > 10, `${sim.map.buildings.length} buildings`);
   }
 }
 { // people: head count, roles, talking pairs, shoppers, reactions

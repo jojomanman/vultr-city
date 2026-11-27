@@ -4,7 +4,7 @@
    Layer 1 = things the wet-road mirror pass must not draw (the ground itself, the sea, ground decals). */
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
-import { ROAD_HW, CURB, RAIL_Z, PLACES, roadDist, groundH, mulberry } from './sim.js';
+import { ROAD_HW, CURB, RAIL_Z, EDGE_X, NODES, PLACES, roadDist, groundH, mulberry } from './sim.js';
 
 const NOISE = /* glsl */`
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -19,7 +19,7 @@ const NEON = [0xff2d95, 0x22e6ff, 0xffb020, 0x9d5cff, 0x3dff8a, 0xff4b3a];
 function groundGeometry() {
   const lines = (lo, hi, crit) => [...new Set([...crit, ...Array.from({ length: (hi - lo) / 6 + 1 }, (_, i) => lo + i * 6)].filter(v => v >= lo && v <= hi).map(v => +v.toFixed(2)))].sort((a, b) => a - b);
   const edge = c => [c - ROAD_HW - 0.45, c - ROAD_HW, c + ROAD_HW, c + ROAD_HW + 0.45];
-  const xs = lines(-156, 156, [-84, 0, 84].flatMap(edge)), zs = lines(-102, 102, [...[-48, 48].flatMap(edge), RAIL_Z, RAIL_Z + 14.4]);
+  const xs = lines(-132, 132, [...new Set(NODES.map(n => n[0]))].flatMap(edge)), zs = lines(-90, 90, [...[...new Set(NODES.map(n => n[1]))].flatMap(edge), RAIL_Z, RAIL_Z + 14.4]);
   const pos = [], idx = [], nz = zs.length;
   for (const x of xs) for (const z of zs) pos.push(x, groundH(x, z), z);
   for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < nz - 1; j++) {
@@ -316,9 +316,9 @@ export function buildWorld(scene, map, U) {
   inst(new THREE.CylinderGeometry(0.15, 0.3, 2.6, 10).translate(0, 1.3, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
 
   // ---- promenade rail, pier and its wheel ----
-  const posts = []; for (let x = -96; x <= 96; x += 2.4) posts.push({ p: V(x, CURB, RAIL_Z) });
+  const posts = []; for (let x = -EDGE_X; x <= EDGE_X; x += 2.4) posts.push({ p: V(x, CURB, RAIL_Z) });
   inst(new THREE.BoxGeometry(0.08, 1.1, 0.08).translate(0, 0.55, 0), metal, posts);
-  inst(new THREE.BoxGeometry(192, 0.07, 0.12), metal, [{ p: V(0, CURB + 1.1, RAIL_Z) }, { p: V(0, CURB + 0.55, RAIL_Z) }]);
+  inst(new THREE.BoxGeometry(EDGE_X * 2, 0.07, 0.12), metal, [{ p: V(0, CURB + 1.1, RAIL_Z) }, { p: V(0, CURB + 0.55, RAIL_Z) }]);
   const pier = PLACES.find(p => p.name === 'pier'), wood = new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.8 });
   inst(new THREE.BoxGeometry(10, 0.4, 44), wood, [{ p: V(pier.x, 0.05, RAIL_Z + 22.3) }]);
   const legs = []; for (let z = 4; z < 44; z += 6) for (const s of [-4.5, 4.5]) legs.push({ p: V(pier.x + s, -1.2, RAIL_Z + z) });
