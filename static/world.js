@@ -194,6 +194,12 @@ function leafTexture() {
   for (let i = 0; i < 70; i++) { x.beginPath(); x.ellipse(10 + r() * 108, 10 + r() * 108, 3 + r() * 3, 8 + r() * 5, r() * 6.28, 0, 6.28); x.fill(); }
   return new THREE.CanvasTexture(c);
 }
+function fallTexture() {   // falling water as an alpha map: bright vertical streaks that world.update scrolls downwards
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'), r = mulberry(23); x.fillStyle = '#222'; x.fillRect(0, 0, 64, 64);
+  for (let i = 0; i < 44; i++) { const u = r() * 64, v = r() * 64, w = 1 + r() * 2, h = 8 + r() * 28; x.fillStyle = `rgba(255,255,255,${0.35 + r() * 0.65})`; x.fillRect(u, v, w, h); x.fillRect(u, v - 64, w, h); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(5, 1); return t;
+}
 /* A tree crown as a cloud of leaf cards rather than one solid blob. Each card's normal points away from the crown's centre,
    so the light wraps the crown like a sphere while the cut-out edges stay ragged against the sky. */
 function canopyGeometry(rnd) {
@@ -310,10 +316,19 @@ export function buildWorld(scene, map, U) {
   const bark = new THREE.CylinderGeometry(0.12, 0.2, 3.2, 7).translate(0, 1.6, 0), leaf = canopyGeometry(rnd);
   inst(bark, new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.95 }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), s: V(t.s, t.s, t.s) })));
   inst(leaf, new THREE.MeshStandardMaterial({ color: 0x1f4a2a, roughness: 0.8, alphaMap: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), ry: t.h, s: V(t.s, t.s * 0.9, t.s), color: 0x1f4a2a + (Math.floor(t.h * 40) << 8) })));
-  const fo = map.fountain;
-  inst(new THREE.CylinderGeometry(fo.r, fo.r, 0.9, 24).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
-  inst(new THREE.CylinderGeometry(fo.r - 0.25, fo.r - 0.25, 0.05, 24).translate(0, 0.86, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22e6ff).multiplyScalar(2.2) }), [{ p: V(fo.x, CURB, fo.z) }], { shadow: false });
-  inst(new THREE.CylinderGeometry(0.15, 0.3, 2.6, 10).translate(0, 1.3, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
+  /* A fountain, not a drum: stone basin with a rim, a bowl on a column, a jet, and a sheet of water falling from the
+     bowl's edge into the pool. The collider in sim.js stays the basin's box. */
+  const fo = map.fountain, at = [{ p: V(fo.x, CURB, fo.z) }], stone = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.78 });
+  const pool = new THREE.MeshStandardMaterial({ color: 0x2f7f96, roughness: 0.08, metalness: 0.2, emissive: 0x0b3442 }), fallN = fallTexture();
+  const spray = new THREE.MeshBasicMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.55, alphaMap: fallN, side: THREE.DoubleSide, depthWrite: false });
+  inst(new THREE.CylinderGeometry(fo.r, fo.r + 0.12, 0.6, 32).translate(0, 0.3, 0), stone, at);
+  inst(new THREE.TorusGeometry(fo.r - 0.14, 0.16, 8, 40).rotateX(Math.PI / 2).translate(0, 0.62, 0), stone, at);
+  inst(new THREE.CylinderGeometry(0.2, 0.34, 1.5, 12).translate(0, 1.35, 0), stone, at);
+  inst(new THREE.CylinderGeometry(1.05, 0.3, 0.32, 24).translate(0, 2.26, 0), stone, at);
+  inst(new THREE.CircleGeometry(fo.r - 0.2, 32).rotateX(-Math.PI / 2).translate(0, 0.64, 0), pool, at, { shadow: false });
+  inst(new THREE.CircleGeometry(0.97, 24).rotateX(-Math.PI / 2).translate(0, 2.43, 0), pool, at, { shadow: false });
+  inst(new THREE.CylinderGeometry(1.02, 1.3, 1.8, 24, 1, true).translate(0, 1.54, 0), spray, at, { shadow: false });
+  inst(new THREE.CylinderGeometry(0.05, 0.13, 1, 8, 1, true).translate(0, 2.93, 0), spray, at, { shadow: false });
 
   // ---- promenade rail, pier and its wheel ----
   const posts = []; for (let x = -EDGE_X; x <= EDGE_X; x += 2.4) if (x < PIER.x0 || x > PIER.x1) posts.push({ p: V(x, CURB, RAIL_Z) });
@@ -339,5 +354,5 @@ export function buildWorld(scene, map, U) {
   const gone = new THREE.Matrix4().makeScale(0, 0, 0), out = new Set();
   return { lamps: lampAt, glow, update(t) {
     lampAt.forEach((l, i) => { if (!l.src.dead || out.has(i)) return; out.add(i); for (const m of [...lampParts, poolMesh]) { m.setMatrixAt(m === poolMesh ? poolBase + i : i, gone); m.instanceMatrix.needsUpdate = true; } });
-    wheel.rotation.z = t * 0.12; seaN.offset.set(t * 0.012, t * 0.02); } };
+    wheel.rotation.z = t * 0.12; seaN.offset.set(t * 0.012, t * 0.02); fallN.offset.y = t * 0.9; } };
 }

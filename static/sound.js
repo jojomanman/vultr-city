@@ -4,7 +4,12 @@
    and from what the page already draws (people moving, an ambulance with its siren on), so the shared city's mirror
    needs nothing new on the wire beyond the honk and siren events. Volume and mute live in localStorage.
    The car you drive is not placed: its engine (two detuned saws through a low-pass that opens with the throttle, revs
-   through four gears) and the tyre squeal of skidding cars play straight to the ears. */
+   through four gears) and the tyre squeal of skidding cars play straight to the ears.
+   Music is the one thing not synthesised (Jonas and Julius, 27 Nov: two SoundCloud tracks, the second for police chases).
+   SoundCloud's own player streams them in two off-screen iframes driven through its Widget API, loaded on the first
+   gesture, so no audio file is downloaded or hosted here; if SoundCloud is unreachable the city just has no music. */
+const SC = 'https://w.soundcloud.com/player/', FADE = 40, CHASE_HOLD = 5000;   // volume points a second (2 s crossfade); ms a chase track outlasts the chase
+const TRACKS = { calm: ['bacsozoltan/plastic-boy-twixt', 70], chase: ['stefan-m-120451633/li-kwan-point-zero-1994', 100] };   // path, widget volume at the default slider
 const NEAR = 6, FAR = 140, STEP_RANGE = 22, MAX_STEPPERS = 8;
 
 export function createSound(sim) {
@@ -23,7 +28,45 @@ export function createSound(sim) {
     bp.type = 'bandpass'; bp.Q.value = 9; bp.frequency.value = 1100; sg.gain.value = 0; n.buffer = noise; n.loop = true; n.connect(bp).connect(sg).connect(master); n.start();
     car = { lp, eg, bp, sg, saws: [1, 0.5].map(k => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.k = k; o.connect(lp); o.start(); return o; }) };
   };
-  for (const e of ['keydown', 'pointerdown', 'touchstart']) addEventListener(e, start, { passive: true });
+  for (const e of ['keydown', 'pointerdown', 'touchstart']) addEventListener(e, () => { start(); boot(); }, { passive: true });
+
+  const decks = []; let tunes = localStorage.cityMusic !== '0', booted = false, gesture = false, chaseAt = -1e9;
+  function boot() {   // called from a gesture, so the players may start; again when music or sound is switched back on
+    gesture = true;
+    if (booted || !tunes || vol.muted) return;
+    booted = true;
+    const api = document.createElement('script'); api.src = SC + 'api.js';
+    api.onload = () => {
+      for (const [name, [path, top]] of Object.entries(TRACKS)) {
+        const f = document.createElement('iframe'), d = { chase: name === 'chase', top, now: 0, sent: 0, ready: false };
+        Object.assign(f, { allow: 'autoplay', tabIndex: -1, ariaHidden: 'true', src: `${SC}?url=${encodeURIComponent('https://soundcloud.com/' + path)}&auto_play=false` });
+        f.style.cssText = 'position:fixed;left:-400px;top:0;width:300px;height:120px;border:0';
+        document.body.append(f);
+        d.w = window.SC.Widget(f);
+        d.w.bind(window.SC.Widget.Events.READY, () => { d.w.setVolume(0); d.ready = true; });
+        d.w.bind(window.SC.Widget.Events.FINISH, () => { d.w.seekTo(0); d.w.play(); });
+        decks.push(d);
+      }
+    };
+    document.head.append(api);
+  }
+  /* Calm track at 70, the chase track at 100 while the police are on you (three stars, or any stars with a cop looking
+     at you) and a few seconds after; one fades out as the other fades in, and a silent deck is paused where it was. */
+  function music(dt) {
+    const w = sim.player?.wanted, now = performance.now();
+    if (w && (w.stars >= 3 || w.stars > 0 && w.seen)) chaseAt = now;
+    const chase = now - chaseAt < CHASE_HOLD, loud = tunes && !vol.muted ? Math.min(1, vol.level / 0.7) : 0;
+    for (const d of decks) {
+      if (!d.ready) continue;
+      const want = d.chase === chase ? d.top * loud : 0;
+      d.now += Math.max(-FADE * dt, Math.min(FADE * dt, want - d.now));
+      const v = Math.round(d.now);
+      if (v === d.sent) continue;
+      d.w.setVolume(v);
+      if (!d.sent) d.w.play(); else if (!v) d.w.pause();
+      d.sent = v;
+    }
+  }
 
   const at = (x, y, z) => {
     const p = ctx.createPanner();
@@ -117,9 +160,12 @@ export function createSound(sim) {
     get volume() { return vol.level; }, get muted() { return vol.muted; }, get state() { return ctx ? ctx.state : 'waiting for a key or tap'; },
     get sirens() { return sirens.size; },
     set volume(v) { vol.level = v; localStorage.cityVolume = v; if (master) master.gain.value = level(); },
-    set muted(m) { vol.muted = m; localStorage.cityMuted = m ? '1' : '0'; if (master) master.gain.value = level(); },
+    set muted(m) { vol.muted = m; localStorage.cityMuted = m ? '1' : '0'; if (master) master.gain.value = level(); if (gesture) boot(); },
+    get music() { return tunes; },
+    set music(on) { tunes = on; localStorage.cityMusic = on ? '1' : '0'; if (gesture) boot(); },
     /* Once a frame, after the effects: this frame's events, the camera as the listener. */
     update(dt, camera) {
+      music(dt);
       if (!ctx || ctx.state !== 'running' || !level()) return;
       const L = ctx.listener, f = camera.getWorldDirection(fwd ||= camera.position.clone()), t = ctx.currentTime;
       L.positionX.setValueAtTime(camera.position.x, t); L.positionY.setValueAtTime(camera.position.y, t); L.positionZ.setValueAtTime(camera.position.z, t);

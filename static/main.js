@@ -318,6 +318,8 @@ $('quality').onchange = e => { gfx.setQuality(e.target.value); autoQ = false; };
 const setMuted = m => { sound.muted = m; $('mute').textContent = m ? 'Sound off' : 'Sound on'; };
 setMuted(sound.muted); $('volume').value = sound.volume;
 $('mute').onclick = () => setMuted(!sound.muted);
+const setMusic = m => { sound.music = m; $('music').textContent = m ? 'Music on' : 'Music off'; };
+setMusic(sound.music); $('music').onclick = () => setMusic(!sound.music);
 $('volume').oninput = e => { sound.volume = +e.target.value; if (sound.muted) setMuted(false); };
 $('model').onchange = e => { AI.model = e.target.value; AI.lat = []; AI.ttft = []; };
 addEventListener('resize', () => gfx.resize());

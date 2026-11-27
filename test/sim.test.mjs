@@ -105,10 +105,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
 }
 { // soak: 3 minutes of traffic and pedestrians, nothing explodes
   const sim = await createSim(RAPIER, { seed: 11 }); const t0 = performance.now();
-  run(sim, 180);
-  until(sim, 5, () => sim.cars.every(c => c.y < 4));   // traffic takes the stunt ramps: one may be in the air at the 180th second, none may stay there
+  let flew = 0; run(sim, 180, () => { for (const c of sim.cars) if (c.brain && c.driver && c.y - groundH(c.x, c.z) > 1.2) flew++; });
+  until(sim, 5, () => sim.cars.every(c => c.y < 4));   // a crash can still toss a car: one may be in the air at the 180th second, none may stay there
   const ms = (performance.now() - t0) / (180 * 60), bad = sim.cars.filter(c => !isFinite(c.x) || c.y < -1 || c.y > 4 || Math.abs(c.x) > 100), wrecks = sim.cars.filter(c => c.damage >= 1).length;
   check('3 min soak: finite, on the map', bad.length === 0 && sim.peds.every(p => isFinite(p.x) && Math.abs(p.x) < 100), `${ms.toFixed(2)} ms/step, wrecks ${wrecks}, max damage ${Math.max(...sim.cars.map(c => c.damage)).toFixed(2)}`);
+  check('traffic stays on the ground: the launch pads in its lanes leave it alone', flew < 60, `${(flew / 60).toFixed(1)} car-seconds in the air`);
   check('step cost leaves room for 60 fps', ms < 4, `${ms.toFixed(2)} ms`);
 }
 { // brain: what the controller model senses, and that the pad alone moves the character (Jev's answers become exactly these values)
@@ -342,7 +343,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
   Object.assign(r, { state: 'stagger', t: 0, push: { x: 0, z: 0 } }); sim.step();   // what a punch does
   check('a hit throws the rider off as a ragdoll and the bike falls', !!r.rag && b.down, `rag ${!!r.rag}, down ${b.down}`);
-  run(sim, 1.2); const side = [Math.cos(b.h), -Math.sin(b.h)]; let reach = 9;   // the bike has slid to a stop; walk at it from the side
+  run(sim, 1.2); for (const c of sim.cars) c.yieldT = 4;   // the bike has slid to a stop; traffic waits while someone walks at it from the side no car is on
+  const free = k => sim.cars.every(c => Math.hypot(c.x - b.x - k * Math.cos(b.h) * 2, c.z - b.z + k * Math.sin(b.h) * 2) > 4), k = free(1) ? 1 : -1, side = [k * Math.cos(b.h), -k * Math.sin(b.h)]; let reach = 9;
   P.body.setTranslation({ x: b.x + side[0] * 2, y: 0.2, z: b.z + side[1] * 2 }, true); P.pad.mx = -side[0]; P.pad.mz = -side[1];
   run(sim, 2.5, () => { reach = Math.min(reach, Math.hypot(P.x - b.x, P.z - b.z)); }); P.pad.mx = P.pad.mz = 0;
   check('a bike lying on the road is in a walker\'s way', reach > 0.5 && reach < 0.8, `stopped ${reach.toFixed(2)} m from its middle`);
@@ -365,6 +367,25 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const size = sim.snapshot(true).length - (() => { const s = sim.bikes.splice(0), t = sim.dogs.splice(0), n = sim.snapshot(true).length; sim.bikes.push(...s); sim.dogs.push(...t); return n; })();
   check('a mirror gets every bike and dog within 1 cm, with state', off < 0.01 && mirror.bikes.every((m, i) => m.down === sim.bikes[i].down) && mirror.dogs.every((m, i) => m.act === sim.dogs[i].act && m.leash === sim.dogs[i].leash), `${(off * 100).toFixed(2)} cm, ${size} bytes for 4 bikes + 3 dogs`);
   check('heavy people among the crowd, none on a bike', sim.peds.some(p => p.heavy) && sim.bikes.every(b => !b.rider.heavy));
+}
+{ // a car against a dog and a lying bike: pushed ahead or aside, never driven through
+  const sim = await createSim(RAPIER), car = sim.cars.find(c => !c.driver && !c.brain && !c.T.kind), d = sim.dogs[0], b = sim.bikes[0];
+  for (const c of sim.cars) if (c !== car) { c.body.setEnabled(false); c.body.setTranslation({ x: 0, y: -50, z: 0 }, true); }
+  const ram = o => {   // the car comes up the middle road at 6 m/s from 6 m behind o; how deep o's middle gets into its footprint
+    car.body.setTranslation({ x: o.x, y: car.y, z: o.z - 6 }, true); car.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true);
+    let deep = -9; const z0 = o.z;
+    run(sim, 2, () => { const v = car.body.linvel(); car.body.setLinvel({ x: 0, y: v.y, z: 6 }, true); deep = Math.max(deep, Math.min(car.T.hx - Math.abs(o.x - car.x), car.T.hz - Math.abs(o.z - car.z))); });
+    return [deep, Math.hypot(o.x - 1.9, o.z - z0)];
+  };
+  Object.assign(b.rider, { state: 'stagger', t: 0, push: { x: 0, z: 0 } }); run(sim, 1.5); Object.assign(b, { x: 1.9, z: -30, v: 0 });
+  const [inBike, slid] = ram(b);
+  check('a car pushes a lying bike along instead of driving through it', b.down && inBike < 0 && slid > 3, `deepest ${inBike.toFixed(2)} m, pushed ${slid.toFixed(1)} m`);
+  Object.assign(d, { x: 2.2, z: -30, leash: false, act: 'sniff', t: 0 });   // nose down in the lane, 0.3 m right of the car's middle
+  sim.events.length = 0; const [inDog, ran] = ram(d), yelp = d.act === 'flee' && Math.abs(d.x - car.x) > car.T.hx;
+  check('a car does not pass through a dog: it is bumped aside and bolts', inDog < 0 && yelp, `deepest ${inDog.toFixed(2)} m, moved ${ran.toFixed(1)} m, ${d.act}`);
+  const walled = { x: sim.map.buildings[0].x + sim.map.buildings[0].w / 2 + 0.2, z: sim.map.buildings[0].z }, at = { ...walled };
+  car.body.setTranslation({ x: at.x + car.T.hx, y: car.y, z: at.z }, true); Object.assign(d, { ...at, leash: false, act: 'guard', t: 0 }); sim.step();
+  check('a dog between a car and a wall is not pushed into the building', !(Math.abs(d.x - sim.map.buildings[0].x) < sim.map.buildings[0].w / 2 && Math.abs(d.z - sim.map.buildings[0].z) < sim.map.buildings[0].d / 2), `${(d.x - at.x).toFixed(2)} m`);
 }
 { // your own character is walked by the page at once (sim.predict) and settles on what the server says, 4 ticks of line each way
   const sim = await createSim(RAPIER, { solo: false }), mirror = await createSim(RAPIER, { solo: false }), LAG = 4;

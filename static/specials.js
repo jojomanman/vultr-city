@@ -36,6 +36,23 @@ export function createSpecials(sim, k) {
     o.dog = d; sim.dogs.push(d);
   }
 
+  /* No car drives through a dog or a lying bike: each is kept out of every car's footprint by the shortest way, so a
+     moving car pushes it ahead or aside. Positions only (both are on the wire already): a body there would be a bump
+     for the wheels at 60 km/h. Not pushed into a wall, and not by a car in the air above. Returns the car that pushed. */
+  function pushed(o, r) {
+    let by = null;
+    for (const c of sim.cars) {
+      if (c.off || hyp(o.x - c.x, o.z - c.z) > c.T.hz + r + 1 || c.y - c.T.hy - groundH(o.x, o.z) > 1.2) continue;
+      const sh = Math.sin(c.h), ch = Math.cos(c.h), dx = o.x - c.x, dz = o.z - c.z, lx = dx * ch - dz * sh, lz = dx * sh + dz * ch;
+      const ox = c.T.hx + r - Math.abs(lx), oz = c.T.hz + r - Math.abs(lz);
+      if (ox <= 0 || oz <= 0) continue;
+      const mx = ox < oz ? Math.sign(lx || 1) * ox : 0, mz = ox < oz ? 0 : Math.sign(lz || 1) * oz, x = o.x + mx * ch + mz * sh, z = o.z + mz * ch - mx * sh;
+      if (blocked(x, z, r)) continue;
+      o.x = x; o.z = z; by = c;
+    }
+    return by;
+  }
+
   // ---- cyclists ----------------------------------------------------------------------------------------------
   /* What is in front within the braking cone: the nearest person, car or bike up to 12 m ahead in the riding line.
      A ramp or a launch pad (toys.js) is `fixed`: seen from 18 m and ridden round at speed, since braking for it leaves no
@@ -94,6 +111,7 @@ export function createSpecials(sim, k) {
     const p = b.rider;
     b.v = Math.max(0, b.v - 7 * DT); b.x += Math.sin(b.h) * b.v * DT; b.z += Math.cos(b.h) * b.v * DT;
     b.lean += (b.side * 1.42 - b.lean) * Math.min(1, DT * 9);
+    pushed(b, 0.45);
     if (sim.time - b.left > LEFT_S) b.gone = true;   // nobody came back for it in 20 s: off the road, and back when its rider stands where it lay
     if (p.rag || !CALM_FOOT.has(p.state) || sim.time - b.left < 5) return;
     if (move(p, b.x, b.z, 1.6) > 0.9) return;   // overrides the walk the ped brain set this tick
@@ -176,6 +194,12 @@ export function createSpecials(sim, k) {
       }
     }
     d.x = nx; d.z = nz;
+    const c = pushed(d, 0.3);
+    if (c && hyp(c.vx, c.vz) > 2 && d.act !== 'flee') {   // bumped by a moving car: a yelp, then out of its way to the side it is on
+      const k = Math.sign((d.x - c.x) * Math.cos(c.h) - (d.z - c.z) * Math.sin(c.h)) || 1;
+      Object.assign(d, { act: 'flee', t: 0, fear: { x: d.x - k * Math.cos(c.h), z: d.z + k * Math.sin(c.h) }, bark: sim.time });
+      sim.events.push({ type: 'bark', x: d.x, z: d.z, dog: d.id });
+    }
   }
 
   return {

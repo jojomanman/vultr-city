@@ -111,7 +111,7 @@ export function createToys(sim, R, k) {
         if (!p.isPlayer) provoke(p);
       }
       for (const c of sim.cars) {
-        if (sim.time - (c.padT ?? -9) < 1.5 || hyp(c.x - pd.x, c.z - pd.z) > pd.r + 0.8 || wheels(c) < 2) continue;
+        if (sim.time - (c.padT ?? -9) < 1.5 || hyp(c.x - pd.x, c.z - pd.z) > pd.r + 0.8 || wheels(c) < 2 || c.brain && c.driver && !c.driver.isPlayer) continue;   // traffic drives over a pad: two sit in its lanes, and it was thrown 20 times in 3 minutes
         const v = c.body.linvel();
         c.padT = sim.time; c.launched = sim.time; c.body.wakeUp(); c.body.setLinvel({ x: v.x, y: 13, z: v.z }, true);
         c.body.applyTorqueImpulse({ x: (rnd() - 0.5) * c.body.mass() * 1.5, y: 0, z: (rnd() - 0.5) * c.body.mass() * 1.5 }, true);

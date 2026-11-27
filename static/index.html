@@ -43,6 +43,7 @@
   @keyframes run { to { stroke-dashoffset: -14; } } @keyframes flash { 50% { opacity: 0.25; } }
   ul { list-style: none; margin: 4px 0 10px; padding: 0; } li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
   #feed li:first-child { color: var(--ink); }
+  .label:has(+ #feed:empty), body.human #ai:has(#feed:empty) { display: none; }   /* nothing has happened yet: no empty heading, no empty card */
   #bar { left: 18px; bottom: 18px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
   button, select { font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; padding: 7px 12px; cursor: pointer; }
   button#mode { background: var(--pink); border-color: var(--pink); font-weight: 700; }
@@ -100,6 +101,7 @@
   <select id="model" title="Model that plays"></select>
   <select id="quality" title="Graphics quality"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select>
   <button id="mute" title="Sound on or off (M)">Sound on</button>
+  <button id="music" title="Music from SoundCloud: Plastic Boy, Twixt · in a police chase Li Kwan, Point Zero">Music on</button>
   <input id="volume" type="range" min="0" max="1" step="0.05" title="Volume" aria-label="Volume">
   <span id="fps"></span>
 </div>
