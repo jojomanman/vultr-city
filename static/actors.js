@@ -125,13 +125,16 @@ const HAIR_TINT = [0x2a1d14, 0x0e0c0b, 0x5a3a22, 0x8a6a3c, 0x6b6b6e, 0x7a2d16], 
 const TOPS = [0xe9e6df, 0x1c1d21, 0x9a1f24, 0x1f3f7a, 0x2f5d3a, 0xc9a227, 0x6d6f76, 0x5b2a6e, 0xd0683a, 0x2b6f78], LEGS = [0x2a3a5e, 0x1b1d24, 0x4a5a7a, 0x6a6254, 0x33343a, 0x7a684a];
 const kit = {};   // 'male' | 'female' -> { scene, clips, skins: [dark, light] }
 const rig = new GLTFLoader();
-const GUN = { pistol: [0.04, 0.12, 0.2], rifle: [0.06, 0.1, 0.8] };
+const GUN = { pistol: [0.19, 0.036], rifle: [0.78, 0.05] };   // barrel length, height
 const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.6 });
-/* A box gun for the right hand: barrel along its +Y, grip towards -Z; pedView turns it every frame. */
+/* A box gun gripped in the right hand, fixed to the hand bone: the bone's +Y runs out along the fingers (the barrel), -Z is the
+   little-finger side (the grip), -X the palm. It moves only as the hand moves; the arms are what aim it (the Aim_Top layer in pedView). */
 function gunMesh(kind) {
-  const [w, h, l] = GUN[kind], g = new THREE.Group(), box = (x, y, z, px, py, pz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), gunMat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); };
-  box(w, l, h, 0, l / 2, 0); box(w * 0.9, h * 1.2, w * 1.3, 0, -h * 0.5, -w * 0.4);
-  g.position.set(0, 0.07, 0.03);
+  const [l, h] = GUN[kind], g = new THREE.Group(), box = (x, y, z, px, py, pz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), gunMat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); };
+  box(0.03, l, h, 0, l / 2 - 0.05, 0.045);   // slide and barrel, over the fist
+  box(0.028, 0.045, 0.11, 0, 0, -0.02);      // grip, through the fist
+  if (kind === 'rifle') { box(0.03, 0.24, 0.07, 0, -0.17, 0.035); box(0.026, 0.05, 0.14, 0, 0.17, -0.035); }   // stock, magazine
+  g.position.set(-0.03, 0.075, 0);
   return g;
 }
 
@@ -206,8 +209,9 @@ function pedView(p, scene) {
   model.scale.setScalar(s); root.add(model); scene.add(root);
   const hand = model.getObjectByName('hand_r'), act = {};
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
-  let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0;
-  const forward = new THREE.Vector3(), up = new THREE.Vector3(), qT = new THREE.Quaternion(), qAim = new THREE.Quaternion(), aimM = new THREE.Matrix4();
+  let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
+  const forward = new THREE.Vector3(), qT = new THREE.Quaternion();
+  act.Aim_Top.play().setEffectiveWeight(0);   // arms and chest of the aim pose, laid over the legs-only gaits while armed and moving
   /* Crossfade to a clip. A once-clip runs `span` seconds (the sim's own timer; negative = played backwards) and holds its last frame; `tag` restarts it. */
   const play = (name, once = 0, tag = '', span = 0) => {
     const k = name + tag, a = act[name];
@@ -234,7 +238,7 @@ function pedView(p, scene) {
       root.position.set(t.x, Math.max(p.y, t.y - 0.2), t.z);
     } else {
       wasRag = false; root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
-      const moving = sp > 0.3;
+      const moving = sp > 0.3, legs = p.weapon ? '_Legs' : '';
       if (p.strike) {
         if (p.strike !== lastStrike) { lastStrike = p.strike; punches++; }
         play(p.strike.type === 'kick' || punches % 2 ? 'Punch_Cross' : 'Punch_Jab', 1, '#' + punches, p.strike.type === 'kick' ? 0.52 : 0.32);   // the library has no kick clip
@@ -244,19 +248,17 @@ function pedView(p, scene) {
       else if (p.weapon && !moving) play('Pistol_Aim_Neutral');
       else if (p.state === 'fight' && !moving) play('Punch_Enter', 1);
       else if (!moving) play('Idle_Loop');
-      else if (sp < 3) play('Walk_Loop').timeScale = clamp(sp / 1.4, 0.6, 1.6);
-      else play(sp < 5.5 ? 'Jog_Fwd_Loop' : 'Sprint_Loop').timeScale = clamp(sp / (sp < 5.5 ? 3.6 : 6.5), 0.7, 1.4);
+      else if (sp < 3) play('Walk_Loop' + legs).timeScale = clamp(sp / 1.4, 0.6, 1.6);
+      else play((sp < 5.5 ? 'Jog_Fwd_Loop' : 'Sprint_Loop') + legs).timeScale = clamp(sp / (sp < 5.5 ? 3.6 : 6.5), 0.7, 1.4);
       if (!p.strike) lastStrike = null;
     }
+    aimW += ((cur && cur.getClip().name.endsWith('_Legs') ? 1 : 0) - aimW) * Math.min(1, dt * 12);
+    act.Aim_Top.setEffectiveWeight(aimW);
     mixer.update(dt);
-    if (gun) {   // the clips only roughly aim: the barrel is laid along the sim's aim, where the bullets go
-      const a = p.aim ?? p.h;
-      aimM.makeBasis(forward.set(-Math.cos(a), 0, Math.sin(a)), up.set(Math.sin(a), 0, Math.cos(a)), THREE.Object3D.DEFAULT_UP);
-      gun.quaternion.copy(hand.getWorldQuaternion(qT)).invert().multiply(qAim.setFromRotationMatrix(aimM));
-    }
   };
 }
 
+const TOP = /^(spine_0[2-9]|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky|neck|Head)/;   // the bones that carry a gun; the rest walk
 /* One body ready to clone: its own meshes plus every hairstyle bound to its skeleton (a ped shows the ones it was cast with). */
 async function loadBody(name, hairs, anims) {
   const tex = new THREE.TextureLoader(), g = await rig.loadAsync(`${PEOPLE}${name}.gltf`), meshes = [];
@@ -271,7 +273,9 @@ async function loadBody(name, hairs, anims) {
   const light = await tex.loadAsync(`${PEOPLE}skin_${name}_light.jpg`);
   light.flipY = false; light.colorSpace = THREE.SRGBColorSpace;
   const k = g.scene.getObjectByName('pelvis').position.length() / anims.scene.getObjectByName('DEF-hips').position.length();
-  kit[name] = { scene: g.scene, clips: anims.animations.map(c => retarget(c, k)), skins: [body.material.map, light] };
+  const clips = anims.animations.map(c => retarget(c, k)), top = t => TOP.test(t.name), part = (n, as, keep) => { const c = clips.find(c => c.name === n); return new THREE.AnimationClip(as, c.duration, c.tracks.filter(keep)); };
+  clips.push(part('Pistol_Aim_Neutral', 'Aim_Top', top), ...['Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop'].map(n => part(n, n + '_Legs', t => !top(t))));
+  kit[name] = { scene: g.scene, clips, skins: [body.material.map, light] };
 }
 
 export async function createActors(scene, sim, glow) {
