@@ -707,7 +707,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const c = P.state === 'driving' ? P.car : null, o = c || P, key = String(target ?? '').toLowerCase(), t = resolve(key);
     const fwd = c ? c.h : cam ?? P.h, free = a => Math.round(sight(o, fwd + a, c ? 0.2 : 1, 30));
     const s = { driving: !!c, kmh: Math.round((c ? c.speed : P.v) * 3.6),
-      free: { ahead: free(0), left: free(Math.PI / 2), right: free(-Math.PI / 2), behind: free(Math.PI) }, hp: Math.round(Math.max(0, P.hp)), weapon: P.weapon || 'fists', target: null };
+      free: { ahead: free(0), left: free(Math.PI / 2), right: free(-Math.PI / 2), behind: free(Math.PI) }, hp: Math.round(Math.max(0, P.hp)), weapon: P.weapon || 'fists', target: null, ...(c?.kind === 'heli' ? { alt: Math.round(c.alt) } : {}) };   // in the air: handbrake climbs, letting go sinks
     if (!t) return s;
     const q = t.kind === 'ped' ? t.ped : t.kind === 'barrel' ? t.barrel : t.kind === 'car' ? (c ? t.car : door(t.car, P)) : c ? { x: t.place.road[0], z: t.place.road[1] } : t.place;
     const want = Math.atan2(q.x - o.x, q.z - o.z);
