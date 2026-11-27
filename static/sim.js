@@ -902,7 +902,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
-      else if (!c.driver) applyControls(c, Math.abs(c.speed) > 2 ? {} : { handbrake: true });   // a bailed-out car coasts on
+      else if (!c.driver) applyControls(c, Math.abs(c.speed) > 2 ? { brake: 0.06 } : { handbrake: true });   // a bailed-out car rolls on, slowing
       else if (c.body.isSleeping()) c.body.wakeUp();   // a parked car sleeps; engine force alone does not wake it
       if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
     }
