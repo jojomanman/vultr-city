@@ -967,8 +967,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     return bytes.slice(0, o);
   };
   const lying = p => [{ translation: () => p, rotation: () => ({ x: 0, y: 0, z: 0, w: 1 }) }];   // a mirror has no ragdoll bodies: the body lies where the server's torso is
+  let stamp = null;   // the server times of the last two snapshots: a mirror's clock runs between them (it never steps, and the feed and the AI's progress track read sim.time)
   sim.apply = buf => {
     const v = new DataView(buf), t = v.getUint32(1, true) / 1000; let o = 9;
+    stamp = [stamp ? stamp[1] : t, t];
     const u8 = () => v.getUint8(o++), i8 = () => v.getInt8(o++), i16 = () => { o += 2; return v.getInt16(o - 2, true); }, rad = () => i8() / 127 * Math.PI;
     const person = p => {
       const n = { x: i16() / 100, y: i16() / 100, z: i16() / 100, h: rad() }, state = STATES[u8()], bits = u8(), car = u8(), strike = STRIKES[bits >> 2];
@@ -996,6 +998,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* The pose a fraction f of the way from the sample before last to the last one (f > 1 runs on ahead when a snapshot is late). */
   sim.blend = (f, dt) => {
     const mix = (a, b) => a + (b - a) * f, turn = (a, b) => a + wrap(b - a) * f;
+    if (stamp && stamp[1] - stamp[0] < 1) sim.time = mix(stamp[0], stamp[1]);   // not across a restarted world's jump
     for (const p of [...sim.players, ...sim.peds]) if (p.net) { const [a, b] = p.net; p.x = mix(a.x, b.x); p.y = mix(a.y, b.y); p.z = mix(a.z, b.z); p.h = turn(a.h, b.h); if ('aim' in b) p.aim = turn(a.aim, b.aim); }
     for (const c of sim.cars) if (c.net) {
       const [a, b] = c.net, q = {}, s = a.q.x * b.q.x + a.q.y * b.q.y + a.q.z * b.q.z + a.q.w * b.q.w < 0 ? -1 : 1, g = Math.min(f, 1);
