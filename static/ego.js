@@ -10,9 +10,9 @@
 import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 
 const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5, LOOK_S = 1.5, CAR_VIEW_R = 30, DETOUR_M = 30;
-/* For the controller's cues (same rates as driver.py's TURN_DEG_S, WALK, RUN, CAR_BRAKE): main.js turns the aim at half the
-   pad's 100 deg/s, and an answer is ~0.6 s old when it lands. */
-const TURN_RAD_S = 50 * Math.PI / 180, WALK = 2.3, RUN = 5.2, CAR_BRAKE = 8, LAG_S = 0.6, HIT_M = 1.3, LEAD_MAX_S = 3, DOOR_M = 2;
+/* For the controller's cues (same rates as driver.py's LOOK_RAD_S, WALK, RUN, CAR_BRAKE): the aim turns at up to 3.5 rad/s,
+   and an answer is ~0.6 s old when it lands. */
+const LOOK_RAD_S = 3.5, WALK = 2.3, RUN = 5.2, CAR_BRAKE = 8, LAG_S = 0.6, HIT_M = 1.3, LEAD_MAX_S = 3, DOOR_M = 2;
 const RAYS = ['ahead', 'ahead-right', 'right', 'behind-right', 'behind', 'behind-left', 'left', 'ahead-left'];
 const wrapDeg = d => ((d + 540) % 360) - 180, m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
@@ -273,19 +273,22 @@ export function createEgo(sim) {
       if (v > 1 && near < stop + 1) out.push(`brake now: stopping takes ${metres(stop)} m, ${metres(near)} m free ahead`);
       return out;
     }
-    const d = r && hyp(r.r, r.f), b = r ? Math.abs(bearing(r)) : 0, circle = Math.max(v, WALK) / TURN_RAD_S;
-    if (r && b > 45 && d < 2 * circle + 1) out.push(`inside turning circle: turn on the spot first (MOVE 5)`);
+    const d = r && hyp(r.r, r.f), b = r ? Math.abs(bearing(r)) : 0, u = Math.max(v, WALK), pass = u * LAG_S + u / LOOK_RAD_S;   // metres covered before facing it
+    if (r && b > 45 && d < 2 * pass) out.push(`inside turning circle: turn on the spot first (MOVE 5)`);
     if (r && d < 3 && v > WALK + 0.5 && ego.target && ego.target.kind !== 'place') out.push(`slow down: ${metres(d)} m to go`);
     if (ego.targetV > 0.5) out.push(`target moving ${ego.targetV.toFixed(1)} m/s, route leads to where it will be`);
     return out;
   }
+  /* The turn still to come when this line's answer lands, deg, + = right: on foot what is left of the last TURN's angle
+     (main.js ego.aimTo), in a car the yaw rate now for the answer's ~0.6 s. turn_needed_deg is counted from there. */
+  const coming = B => B.c ? -(ego.turn || 0) * LAG_S : ego.aimTo == null ? 0 : deg(wrap(B.h - ego.aimTo));
   ego.line = (intent, sense) => {
     const B = body(), g = ego.target, wp = ego.route[0];
     const r = wp ? rel(wp.x, wp.z, B) : null, turn = Math.round((ego.turn || 0) / 10) * 10;
     return [B.c ? 'car' : `foot, ${sense.weapon} in hand`, `free ${sense.free.ahead} ${sense.free.left} ${sense.free.right}`,
       `rays ${Math.round(ego.view)} m: ${ego.rays.map((d, i) => `${RAYS[i]} ${metres(d)}`).join(', ')}`,   // each named: unnamed, flash read the first number as ahead
       `v ${(ego.speed ?? 0).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
-      ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? Math.round(wrapDeg(bearing(r) + (ego.turn || 0) * LAG_S)) : 0}`,
+      ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? Math.round(wrapDeg(bearing(r) - coming(B))) : 0}`,
       ...cues(B, r, ego.rays), want(intent, B, g, sense)].join(' | ');
   };
 

@@ -13,7 +13,7 @@ import { createGfx } from './gfx.js';
 import { createSound } from './sound.js';
 import { SLOTS } from './toys.js';
 
-const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, GIVE_UP_S = 10, MAP = 320, TURN_GAIN = 0.5, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, GIVE_UP_S = 10, MAP = 320, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
 
 // ---- the shared city ----
@@ -146,15 +146,18 @@ async function decide(now, frame) {
     else if (j.intent.verdict === 'failed' && AI.stat[AI.active] === 'todo') { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; AI.lost++; }
   } catch (e) { fail(e, now); } finally { AI.busy.decide = false; }
 }
-/* The controller's five bars onto the pad, read in the character's own frame (MOVE along the aim, STRAFE across it, TURN
-   turns the aim), the way a twin-stick player holds them. MOVE 7 walks, 9 runs: people walk unless the plan is urgent.
-   TURN at half the pad's rate (9 = 100 deg/s): at full rate each ~0.6 s old answer overshot by 100+ deg (run 27 Nov 18:40). */
-function press({ bars: [a, b, t, hb, power], use }, driving) {
+/* The controller's five bars onto the pad, read in the character's own frame (MOVE along the aim, STRAFE across it), the way
+   a twin-stick player holds them. MOVE 7 walks, 9 runs: people walk unless the plan is urgent. TURN is a mouse drag: an angle
+   from the aim the line was written at (TURN_DEG), which share() then turns to like the human's camera in input(). As a held
+   turn RATE every answer, ~0.6 s old on landing, overshot by 30-60 deg and the character spun round its target (p-ai4). */
+const TURN_DEG = [0, 8, 30, 70, 150];
+function press({ bars: [a, b, t, hb, power], use }, driving, aim0) {
   const p = idle();
   if (driving) { p.throttle = a; p.brake = b; p.steer = t; p.handbrake = hb > 0.5; p.enter = use === 'exit'; }
   else {
     const h = sim.player.aim, s = Math.sin(h), c = Math.cos(h);
-    p.mx = a * s - b * c; p.mz = a * c + b * s; p.run = Math.abs(a) > 0.75; p.look = -t * TURN_GAIN;
+    p.mx = a * s - b * c; p.mz = a * c + b * s; p.run = Math.abs(a) > 0.75;
+    ego.aimTo = wrap(aim0 - Math.sign(t) * TURN_DEG[Math.round(Math.abs(t) * 4)] * Math.PI / 180);
     p.shoot = use === 'fire' && power > 0;
     for (const n of ['punch', 'kick', 'jump', 'enter', 'throw', 'swap']) p[n] = use === n;
   }
@@ -165,14 +168,14 @@ function press({ bars: [a, b, t, hb, power], use }, driving) {
 const GPU_NOTE = { warming: ' · <b>GPU warming (~5 min)</b>', sick: ' · GPU not answering, on the fallback', backoff: ' · GPU retry in 30 min' };   // gpu.py's status
 async function control(now) {
   const c = AI.ctl, n = ++c.n, driving = sim.player.state === 'driving';
-  const line = ego.line(AI.intent.intent, sim.sense(null, sim.player.aim));
+  const line = ego.line(AI.intent.intent, sim.sense(null, sim.player.aim)), aim0 = sim.player.aim;
   c.flying++; c.sent = now; c.line = line;
   try {
     const j = await post('api/control', { line, driving, frame_no: n });
     c.lanes = j.lanes; c.rate = j.rate; c.pages = j.pages; c.gpu = j.gpu;
     if (!j.inputs) return;   // over this page's share and no free Jev slot (GPU or CPU): the pad stays as it is
     if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
-    press(j.inputs, driving); c.applied = n; c.at = performance.now();
+    press(j.inputs, driving, aim0); c.applied = n; c.at = performance.now();
     ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
     setTimeout(() => { if (c.applied === n) for (const b of TAPS) AI.pad[b] = false; }, TAP_MS);
     const at = performance.now();
@@ -324,10 +327,10 @@ function share(now) {
     if (mine[k]) own[k] = now;
     pad[k] = now - own[k] < HOLD_MS ? mine[k] : AI.pad[k];
   }
-  pad.look = AI.pad.look;
+  pad.look = ego.aimTo == null || sim.player.state === 'driving' ? 0 : Math.max(-1, Math.min(1, wrap(ego.aimTo - sim.player.aim) * (net.sim ? 2 : 6)));
 }
 $('mode').onclick = () => {
-  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = IDLE_INTENT; Object.assign(pad, idle()); AI.pad = idle();
+  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = IDLE_INTENT; ego.aimTo = null; Object.assign(pad, idle()); AI.pad = idle();
   $('mode').textContent = sim.mode === 'ai' ? 'Play yourself' : 'Let the model play';
   $('keys').style.display = sim.mode === 'human' ? 'block' : 'none'; $('ai').style.opacity = sim.mode === 'human' ? 0.45 : 1; document.body.classList.toggle('human', sim.mode === 'human');
 };

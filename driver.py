@@ -45,7 +45,7 @@ Stay with the active step until it is done. The text under "Now, in your own fra
 verdict is about the active step: "doing" while it is under way, "done" when it is complete, "failed" when it cannot work (blocked, stuck, target gone, knocked out). The controller is told the target's distance and bearing, nothing else about it; a target with a larger dist than your weapon "reach" cannot be hit."""
 
 CONTROL_SYSTEM = {False: """You hold the gamepad of a game character on foot. For each state line answer exactly six characters: five digits for the analog controls MOVE STRAFE TURN PITCH POWER, then the action letter. Nothing else.
-MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 6 too little to move, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
+MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 6 too little to move, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim by an angle from where you face in this line, like dragging a mouse: 5 none, 6 8 deg right, 7 30, 8 70, 9 150; 4, 3, 2, 1 the same to the left. So when ahead 5; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
 Letters: n none, f fire, p punch, k kick, e enter car, g grenade, s swap weapon, j jump.
 The line: "free" open metres ahead, left, right; "rays R m:" the distance in m to the nearest solid thing in each of eight directions (building, tree, lamp post, fence, hydrant, car; bench and crate too in a car), none further than R. "v" speed m/s over the ground; "turning" your turn rate now; "blocked_ahead <thing>": you push forward and do not move, that thing is in front: do not push on, step to the side whose rays are longer (STRAFE 1 left, 9 right) until the ray ahead opens, then walk. "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it when this answer lands (the turn you are making goes on meanwhile), minus = to the left. A route behind you: whatever the plan wants, stand (MOVE 5) and turn round first (TURN 1 when turn_needed_deg is below -100, 9 when above 100), walk once it is in front; hard left or right: walk (MOVE 7) while you turn. "inside turning circle": the route point is too near to reach while turning: stand (MOVE 5) and turn until it is ahead, then walk. "slow down": walk (MOVE 7), do not run past it. "target moving": the route already leads the target, follow the route. "hit: not in reach, X m": walk (MOVE 7) at it until it is under 1.3 m, then hit. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters.""",
                   True: """You hold the gamepad of a car. For each state line answer exactly six characters: five digits for the analog controls THROTTLE BRAKE STEER HANDBRAKE POWER, then the action letter. Nothing else.
@@ -98,8 +98,8 @@ foot, fists in hand | free 0 9 2 | rays 5 m: ahead 0.1, ahead-right 0.3, right 2
 foot, pistol in hand | free 0 1 8 | rays 5 m: ahead 0.0, ahead-right 3.0, right 5, behind-right 5, behind 5, behind-left 1.5, left 0.6, ahead-left 0.4 | v 0.1 | turning no | blocked_ahead building | STUCK 2 s | route slightly right 8 deg, 20 m, not closing | turn_needed_deg 8 | go there > 59650n
 foot, fists in hand | free 1 6 7 | rays 5 m: ahead 0.8, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 4 | v 2.3 | turning no | ok | route ahead, 9 m, closing | turn_needed_deg 0 | go there > 77550n
 foot, fists in hand | free 0 4 9 | rays 5 m: ahead 0.1, ahead-right 2.5, right 5, behind-right 5, behind 5, behind-left 5, left 4, ahead-left 0.6 | v 0.0 | turning no | blocked_ahead lamp post | ok | route slightly left 5 deg, 7 m, not closing | turn_needed_deg -5 | hit: not in reach, 7.0 m, needs 1.3 > 59550n
-foot, fists in hand | free 20 8 8 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 5.2 | turning right 50 | ok | route hard right 70 deg, 5 m, not closing | turn_needed_deg 70 | inside turning circle: turn on the spot first (MOVE 5) | hit: not in reach, 5.4 m, needs 1.3 > 55950n
-foot, pistol in hand | free 14 9 6 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 2.3 | turning left 40 | ok | route hard left 88 deg, 4 m, not closing | turn_needed_deg -88 | inside turning circle: turn on the spot first (MOVE 5) | get in: door not in reach > 55150n
+foot, fists in hand | free 20 8 8 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 5.2 | turning right 50 | ok | route hard right 70 deg, 5 m, not closing | turn_needed_deg 70 | inside turning circle: turn on the spot first (MOVE 5) | hit: not in reach, 5.4 m, needs 1.3 > 55850n
+foot, pistol in hand | free 14 9 6 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 2.3 | turning left 40 | ok | route hard left 88 deg, 4 m, not closing | turn_needed_deg -88 | inside turning circle: turn on the spot first (MOVE 5) | get in: door not in reach > 55250n
 foot, fists in hand | free 12 6 7 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 5.2 | turning no | ok | route slightly right 6 deg, 2 m, closing | turn_needed_deg 6 | slow down: 2.0 m to go | hit: not in reach, 2.2 m, needs 1.3 > 75650n
 foot, fists in hand | free 25 10 9 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 5.2 | turning no | ok | route slightly left 8 deg, 9 m, closing | turn_needed_deg -8 | target moving 2.1 m/s, route leads to where it will be | hit: not in reach, 8.7 m, needs 1.3 > 95450n""".split("\n")],
          True: [x.split(" > ") for x in """car | free 7 6 8 | rays 6 m: ahead 6, ahead-right 6, right 6, behind-right 6, behind 6, behind-left 6, left 6, ahead-left 6 | v 4.0 | turning no | ok | route behind left 136 deg, 4 m, closing | turn_needed_deg -136 | get out: still rolling > 59500n
@@ -129,9 +129,10 @@ GRAMMAR = {False: 'root ::= [1-9] [1-9] [1-9] [1-9] [0-9] [nfpkegsj]', True: 'ro
 SIGNED = {False: (True, True, True, True, False), True: (True, False, True, False, False)}
 
 
-# The pad as the game reads it (static/sim.js, main.js press()): TURN 9 = 100 deg/s; a stick tilt over 0.3 walks at 2.3 m/s,
+# The pad as the game reads it (static/sim.js, main.js press()): TURN = an angle (TURN_DEG by digit off 5) the aim turns to at
+# up to 200 deg/s; a stick tilt over 0.3 walks at 2.3 m/s,
 # MOVE 9 runs at 5.2; a car's yaw rate is speed / wheelbase x steer. Only for predicting what an input does, never to pick one.
-TURN_DEG_S, WALK, RUN, CAR_WB, CAR_STEER, CAR_ACC, CAR_BRAKE = 100, 2.3, 5.2, 2.7, 0.6, 4.0, 8.0
+TURN_DEG, LOOK_RAD_S, WALK, RUN, CAR_WB, CAR_STEER, CAR_ACC, CAR_BRAKE = (0, 8, 30, 70, 150), 3.5, 2.3, 5.2, 2.7, 0.6, 4.0, 8.0
 
 
 def _ahead(code, driving, b, d, v, t=1.0, n=10):
@@ -143,7 +144,8 @@ def _ahead(code, driving, b, d, v, t=1.0, n=10):
             h += v / CAR_WB * math.tan((int(code[2]) - 5) / 4 * CAR_STEER) * dt
             fw, rt = v, 0.0
         else:
-            h += (int(code[2]) - 5) / 4 * math.radians(TURN_DEG_S) * dt
+            want = math.copysign(math.radians(TURN_DEG[abs(int(code[2]) - 5)]), int(code[2]) - 5)
+            h += max(-LOOK_RAD_S * dt, min(LOOK_RAD_S * dt, want - h))
             a, s = (int(code[0]) - 5) / 4, (int(code[1]) - 5) / 4
             speed = (RUN if a > 0.75 else WALK) if math.hypot(a, s) > 0.3 else 0.0
             m = math.hypot(a, s) or 1
