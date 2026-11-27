@@ -3,8 +3,9 @@ itself is the node child server/world.mjs; `?solo=1` runs a private city in the 
 
 Three calls from a browser in "the model plays" mode, each with the frame it just rendered plus the game state:
 `api/plan` (L1 goal + L2 steps, a Vultr vision model, rare), `api/decide` (L3 intent + verdict, same model, about every
-2 s) and `api/control` (the pad: the fastest Vultr model replies with raw inputs, VULTR_CTL_HZ calls a second shared by the
-pages where the model plays; beyond a page's share the Jev decision model on CITY_JEV_URL, same prompt; back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
+2 s) and `api/control` (the pad: the Jev decision model on the on-demand GPU while it is up (gpu.py), then the fastest
+Vultr model, VULTR_CTL_HZ calls a second shared by the pages where the model plays, then Jev on the CPU box at
+CITY_JEV_URL; same prompt, back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
 behaviour can be studied afterwards.
 The page is public while the key is not, so spend is bounded here: 2 plan/decide calls/s per session, 4/s per IP,
 6 control calls/s per session, 15 minutes of AI per session and a daily cap that counts Vultr calls only (Jev is ours);
@@ -32,6 +33,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import driver
+import gpu
 
 HERE = Path(__file__).resolve().parent
 RUNS = HERE / "runs"
@@ -43,6 +45,7 @@ FLASH_LANES = 4   # 6 calls/s at ~0.6 s each (test/pipeline_bench.py: 8 in fligh
 MAX_LINE, MAX_EGO = 400, 3000   # the controller's state line, the decider's text table   # the controller's state line
 JEV_LANES, JEV_HZ = 2, 1.4   # the Jev CPU server (CITY_JEV_URL, llama-server on a Vultr CPU box): measured 0.4-0.8 s alone, 2.7 s with all 4 slots busy, about 1.4 answers a second either way
 VULTR_CTL_HZ = 8   # controller calls a second to Vultr Serverless over ALL pages together: the key carries about 10/s and plans and decisions need the rest (George 27 Nov)
+GPU_LANES, GPU_HZ = 8, 12   # the on-demand GPU (gpu.py): 8 llama-server slots; 12/s over all pages is a guess until it is measured on a real A16
 jev = {"ready": False, "busy": 0, "down": 0.0}   # ready: every slot has the rules in its cache; busy: calls in flight; down: no calls before this time
 SESSION_AI_S = 15 * 60
 DAILY_CAP = int(os.environ.get("CITY_DAILY_CAP", "8000"))
@@ -57,6 +60,7 @@ daily = {"day": "", "calls": 0}
 upstream = asyncio.Semaphore(12)
 players = {}        # id -> {"name", "ip", "stamps", "snap", "text", "fresh"}: everyone with an open socket to the shared city
 world = {"proc": None}
+gpus = {"busy": 0, "m": gpu.Gpu()}
 crowd_log = []      # the last 20 bystander batches: size and the orders the model gave (GET /health shows the newest)
 RUNS.mkdir(exist_ok=True)
 db = sqlite3.connect(RUNS / "city.db", check_same_thread=False, isolation_level=None)
@@ -194,7 +198,8 @@ async def control(request: Request):
     Rationed: the pages whose model is playing (a control call in the last 3 s) share VULTR_CTL_HZ flash calls a second
     evenly, never less than 1/s each; a call beyond the page's share goes to the Jev CPU server while it has a free slot,
     and beyond that gets no inputs (the page keeps the pad as it is and waits). `by` is the HUD label ('' = no inputs),
-    `rate` the calls a second this page may send now, `lanes` how many of them the browser keeps in flight."""
+    `rate` the calls a second this page may send now, `lanes` how many of them the browser keeps in flight.
+    The GPU, while gpu.py has one up, goes first and spares the key: its own GPU_HZ share, then the same chain as above."""
     body = await _json(request)
     try:
         sid, line, driving, n = str(body["session"])[:40], body["line"], body["driving"], int(body["frame_no"])
@@ -210,7 +215,16 @@ async def control(request: Request):
     jev_up = bool(driver.JEV_URL) and jev["ready"] and now >= jev["down"]
     s["tokens"] = min(max(1.0, share), s.get("tokens", 1.0) + (now - s.get("filled", now)) * share)
     s["filled"] = now
-    if s["tokens"] >= 1:
+    on_gpu = gpus["m"].url()
+    if on_gpu and gpus["busy"] < GPU_LANES:
+        gpus["busy"] += 1
+        try:
+            inputs, by = await asyncio.to_thread(driver.jev, line, driving, 3, *on_gpu), "Jev GPU"
+        except Exception as e:   # one failed call falls through; gpu.py replaces a server that stays down
+            print(f"control: gpu jev failed: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+        finally:
+            gpus["busy"] -= 1
+    if inputs is None and s["tokens"] >= 1:
         s["tokens"] -= 1
         try:
             inputs, _, _, by = await _vultr(FLASH, driver.flash, line, driving)
@@ -220,14 +234,15 @@ async def control(request: Request):
     if inputs is None and jev_up and jev["busy"] < JEV_LANES:
         jev["busy"] += 1
         try:
-            inputs, by = await asyncio.to_thread(driver.jev, line, driving), "Jev"
+            inputs, by = await asyncio.to_thread(driver.jev, line, driving), "Jev CPU"
         except Exception as e:
             jev["down"] = now + 30
             print(f"control: jev failed, off for 30 s: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
         finally:
             jev["busy"] -= 1
-    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by == "Jev" else FLASH_LANES, "ms": round((time.monotonic() - t0) * 1000), "frame": n,
-            "rate": round(share + (JEV_HZ / pages if jev_up else 0), 1), "pages": pages}
+    lanes = {"Jev GPU": GPU_LANES, "Jev CPU": JEV_LANES}.get(by, FLASH_LANES)
+    return {"inputs": inputs, "by": by, "lanes": lanes, "ms": round((time.monotonic() - t0) * 1000), "frame": n, "pages": pages,
+            "rate": round(share + (JEV_HZ / pages if jev_up else 0) + (GPU_HZ / pages if on_gpu else 0), 1), "gpu": gpus["m"].status}
 
 
 def _tell(msg):
@@ -297,9 +312,22 @@ def _warm_jev():
         t.start()
 
 
+async def _gpu():
+    """Boots the GPU while anyone is in the city, sockets or model pages (gpu.py has the caps and the kill switch)."""
+    while True:
+        now = time.time()
+        active = bool(players) or any(now - v.get("played", 0) < 60 for v in sessions.values())
+        try:
+            await asyncio.to_thread(gpus["m"].tick, active)
+        except Exception as e:   # tick() catches the API's errors; this is a bug or a full disk, and the loop must survive it
+            print(f"gpu: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+        await asyncio.sleep(gpu.TICK_S)
+
+
 @app.on_event("startup")
 async def _start_world():
     world["task"] = asyncio.create_task(_world())
+    world["gpu"] = asyncio.create_task(_gpu())
     if driver.JEV_URL:
         _warm_jev()
 
@@ -351,7 +379,7 @@ def models():
 @app.get("/health")
 def health():
     return {"ok": True, "players": len(players), "sessions": len(sessions), "calls_today": daily["calls"], "daily_cap": DAILY_CAP,
-            "crowd": crowd_log[-1] if crowd_log else None}
+            "crowd": crowd_log[-1] if crowd_log else None, "gpu": gpus["m"].view()}
 
 
 @app.middleware("http")

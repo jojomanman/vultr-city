@@ -159,14 +159,15 @@ function press({ bars: [a, b, t, hb, power], use }, driving) {
 }
 /* The controller, pipelined: up to `lanes` calls in flight, one sent every 1/CTL_HZ s with the newest state line (no image),
    so answers arrive about CTL_HZ a second, each ~0.6 s old; an answer older than the one on the pad is dropped. */
+const GPU_NOTE = { warming: ' · <b>GPU warming (~5 min)</b>', sick: ' · GPU not answering, on the fallback', backoff: ' · GPU retry in 30 min' };   // gpu.py's status
 async function control(now) {
   const c = AI.ctl, n = ++c.n, driving = sim.player.state === 'driving';
   const line = ego.line(AI.intent.intent, sim.sense(null, sim.player.aim));
   c.flying++; c.sent = now; c.line = line;
   try {
     const j = await post('api/control', { line, driving, frame_no: n });
-    c.lanes = j.lanes; c.rate = j.rate; c.pages = j.pages;
-    if (!j.inputs) return;   // over this page's share and no free Jev slot: the pad stays as it is
+    c.lanes = j.lanes; c.rate = j.rate; c.pages = j.pages; c.gpu = j.gpu;
+    if (!j.inputs) return;   // over this page's share and no free Jev slot (GPU or CPU): the pad stays as it is
     if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
     press(j.inputs, driving); c.applied = n; c.at = performance.now();
     ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
@@ -387,7 +388,7 @@ function hud() {
   $('tally').innerHTML = net.sim ? kit : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · ${kit}`;
   $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
-    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> of this page's ${c.rate}/s share (${c.pages} playing${c.by === 'Jev' ? ', now on the Jev CPU model' : ''}) · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
+    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> of this page's ${c.rate}/s share (${c.pages} playing)${GPU_NOTE[c.gpu] || ''} · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
   ego.draw(mini, 0, 0, 180, 180, false);
   graph(now);
   const g = $('gpad'), r = $('gctl');

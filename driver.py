@@ -294,26 +294,30 @@ def parse_decide(text):
             "verdict": p.get("verdict") if p.get("verdict") in VERDICTS else "doing", "why": _clean(p.get("why") or "", 80)}
 
 
-_jev = threading.local()   # one kept-alive connection per worker thread: a new one costs a round trip through the tunnel, a quarter of the call
+_jev = threading.local()   # one kept-alive connection per worker thread and server: a new one costs a round trip through the tunnel, a quarter of the call
 
 
-def jev(line, driving, timeout=3):
-    """The inputs from the Jev model on llama-server: no image, one state line in, six grammar-constrained tokens out.
+def jev(line, driving, timeout=3, url=JEV_URL, key=""):
+    """The inputs from the Jev model on llama-server (the CPU box at CITY_JEV_URL, or the GPU from gpu.py with its key):
+    no image, one state line in, six grammar-constrained tokens out.
     Rules and examples never change, so each slot keeps them in its KV cache and evaluates only the last line."""
     turns = [m for q, a in SHOTS[driving] for m in ({"role": "user", "content": q}, {"role": "assistant", "content": a})]   # no options: with them the prompt is 6047 tokens, a slot holds 4096
     body = json.dumps({"max_tokens": 6, "temperature": 0, "grammar": GRAMMAR[driving], "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
                        "messages": [{"role": "system", "content": CONTROL_SYSTEM[driving]}, *turns, {"role": "user", "content": line}]})
+    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {key}"} if key else {})}
+    conns = _jev.__dict__.setdefault("c", {})
     for fresh in (False, True):
-        if fresh or not hasattr(_jev, "c"):
-            u = urllib.parse.urlsplit(JEV_URL)
-            _jev.c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        if fresh or url not in conns:
+            u = urllib.parse.urlsplit(url)
+            conns[url] = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+        c = conns[url]
         try:
-            _jev.c.request("POST", "/v1/chat/completions", body, {"Content-Type": "application/json"})
-            r = _jev.c.getresponse()
+            c.request("POST", "/v1/chat/completions", body, headers)
+            r = c.getresponse()
             data = r.read()
             break
         except (http.client.HTTPException, OSError):   # the kept connection went stale: once more on a new one
-            _jev.c.close()
+            c.close()
             if fresh:
                 raise
     if r.status != 200:

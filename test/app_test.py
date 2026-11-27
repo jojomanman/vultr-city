@@ -104,15 +104,30 @@ ok("over its share before Jev is warm: no inputs, no spend", r[0] == 200 and c["
 A.jev["ready"] = True
 r = req("/api/control", cb("c1", 9))
 c = json.loads(r[1])
-ok("over its share with Jev warm: Jev's inputs untouched, label, lanes, no Vultr spend, the rate grows by Jev's", r[0] == 200 and c["by"] == "Jev" and c["inputs"] == foot and c["lanes"] == A.JEV_LANES and A.daily["calls"] == 3 and c["rate"] == 1 + A.JEV_HZ, r)
+ok("over its share with Jev warm: Jev's inputs untouched, label, lanes, no Vultr spend, the rate grows by Jev's", r[0] == 200 and c["by"] == "Jev CPU" and c["inputs"] == foot and c["lanes"] == A.JEV_LANES and A.daily["calls"] == 3 and c["rate"] == 1 + A.JEV_HZ, r)
 r = req("/api/control", cb("c2", 1))
 c = json.loads(r[1])
-ok("a second page playing: the budget is shared, never under 1/s each; with the daily cap used up its share goes to Jev", r[0] == 200 and c["pages"] == 2 and c["rate"] == 1 + A.JEV_HZ / 2 and c["by"] == "Jev" and A.daily["calls"] == 3, r)
+ok("a second page playing: the budget is shared, never under 1/s each; with the daily cap used up its share goes to Jev", r[0] == 200 and c["pages"] == 2 and c["rate"] == 1 + A.JEV_HZ / 2 and c["by"] == "Jev CPU" and A.daily["calls"] == 3, r)
 driver.jev = lambda l, d: (_ for _ in ()).throw(OSError("down"))
 r = req("/api/control", cb("c2", 2))
 c = json.loads(r[1])
 ok("Jev failing: no inputs, and Jev is left alone for 30 s", r[0] == 200 and c["inputs"] is None and A.jev["down"] > time.time() + 20, r)
 driver.jev, A.jev["down"] = (lambda l, d: foot), 0
+car = driver.read_inputs("59500x", True)
+driver.jev = lambda l, d, t=3, url=driver.JEV_URL, key="": car if url == "http://gpu:8080" and key == "k" else foot
+A.gpus["m"].status, A.gpus["m"].st = "ready", {"ip": "gpu", "token": "k"}
+r = req("/api/control", cb("c2", 3))
+c = json.loads(r[1])
+ok("GPU up: first in line with its key, its lanes, no Vultr spend, the rate grows by its share", r[0] == 200 and c["by"] == "Jev GPU" and c["inputs"] == car and c["lanes"] == A.GPU_LANES and c["gpu"] == "ready" and A.daily["calls"] == 3 and c["rate"] == 1 + A.JEV_HZ / 2 + A.GPU_HZ / 2, r)
+driver.jev = lambda l, d, t=3, url=driver.JEV_URL, key="": (_ for _ in ()).throw(OSError("gpu down")) if key else foot
+r = req("/api/control", cb("c2", 4))
+c = json.loads(r[1])
+ok("GPU call failing: the same call falls through to the chain behind it", r[0] == 200 and c["by"] == "Jev CPU" and c["inputs"] == foot, r)
+A.gpus["m"].status = "warming"
+r = req("/api/control", cb("c2", 5))
+c = json.loads(r[1])
+ok("GPU warming: not called, the page is told", r[0] == 200 and c["by"] == "Jev CPU" and c["gpu"] == "warming" and c["rate"] == 1 + A.JEV_HZ / 2, r)
+driver.jev, A.gpus["m"].status, A.gpus["m"].st = (lambda l, d: foot), "off", {}
 time.sleep(1.1)
 codes = [req("/api/control", cb("c4", n))[0] for n in range(8)]
 ok("control limited to 6/s per session", codes.count(200) == 6 and codes.count(429) == 2, codes)
