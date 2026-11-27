@@ -103,7 +103,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const foe = sim.peds.find(p => p.state === 'walk'), left = Math.PI / 2;
   foe.body.setTranslation({ x: P.x + 6 * Math.sin(P.h + left), y: 0.2, z: P.z + 6 * Math.cos(P.h + left) }, true); sim.step();
   const s = sim.sense(foe.id);
-  check('sense(): target 90 deg left of the nose, aim offset, distance', /^(8\d|9\d) deg left$/.test(s.target.nose) && s.target.kind === 'ped' && Math.abs(s.target.dist - 6) <= 1 && !s.driving, JSON.stringify(s.target));
+  check('sense(): target 90 deg left on the screen (no camera: of the nose), aim offset, distance', /^(8\d|9\d) deg left$/.test(s.target.screen) && /^(8\d|9\d) deg right$/.test(sim.sense(foe.id, P.h + Math.PI).target.screen) && s.target.kind === 'ped' && Math.abs(s.target.dist - 6) <= 1 && !s.driving, JSON.stringify(s.target));
   check('sense(): free metres on four sides, no route, no compass', ['ahead', 'left', 'right', 'behind'].every(k => s.free[k] > 0 && s.free[k] <= 30) && !('rays' in s) && !('facing' in s) && JSON.stringify(s).length < 400, JSON.stringify(s));
   check('sense(): an unknown target or a compass point is no target', sim.sense('nobody').target === null && sim.sense('E').target === null);
   const x0 = P.x, z0 = P.z, h = P.h;

@@ -41,22 +41,28 @@ verdict is about the active step: "doing" while it is under way, "done" when it 
 CONTROL_SYSTEM = """You hold the gamepad of the game character in the centre of the image (left: the chase camera behind the character; right: a north-up map, pink arrow = you). Read the plan and the state, then press the controls for the next moment. Reply with the inputs only, as one JSON object.
 On foot: "move" is the left stick in camera space [x, y] (x: -1 left, 1 right; y: 1 away from the camera, -1 toward it), "yaw" turns the aim (negative left, positive right, 0 holds it), "buttons" lists the buttons held now, any of sprint, fire, punch, kick, jump, enter, throw, swap. fire needs a gun and the aim on the target, punch and kick need the target within 1 m, enter needs a car door within 2 m, swap changes weapon.
 In a car: "throttle" (1 full, 0.5 half, 0 off, -1 reverse), "brake" (0 or 1), "steer" (-1 full left to 1 full right), "buttons": handbrake, exit.
-State: "free" is the open metres ahead, left, right and behind; "target" is the thing the plan is about, with its distance in metres and where it is off your nose and off your aim.
+State: "free" is the open metres ahead, left, right and behind. "target" is the thing the plan is about, with its distance in metres. On foot "screen" says where it is from the camera's forward (push the stick that way: ahead = [0,1], 45 deg right = [1,1], 90 deg left = [-1,0], behind = [0,-1]) and "aim" where it is from your aim. In a car "nose" says where it is from the car's nose.
 Examples:
-Now: steal car3. State: {"driving":false,"free":{"ahead":20,"left":9,"right":3,"behind":6},"target":{"id":"car3","dist":14,"nose":"50 deg left","aim":"50 deg left"}}
+Now: steal car3. State: {"driving":false,"free":{"ahead":20,"left":9,"right":3,"behind":6},"target":{"id":"car3","dist":14,"screen":"50 deg left","aim":"50 deg left"}}
 {"move":[-1,1],"yaw":-0.5,"buttons":["sprint"]}
-Now: steal car3. State: {"driving":false,"free":{"ahead":2,"left":4,"right":8,"behind":9},"target":{"id":"car3","dist":1,"nose":"ahead","aim":"ahead"}}
+Now: steal car3. State: {"driving":false,"free":{"ahead":20,"left":4,"right":8,"behind":9},"target":{"id":"car3","dist":9,"screen":"ahead","aim":"10 deg right"}}
+{"move":[0,1],"yaw":0.2,"buttons":["sprint"]}
+Now: steal car3. State: {"driving":false,"free":{"ahead":2,"left":4,"right":8,"behind":9},"target":{"id":"car3","dist":1,"screen":"ahead","aim":"ahead"}}
 {"move":[0,0],"yaw":0,"buttons":["enter"]}
-Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":1,"nose":"ahead","aim":"5 deg right"}}
+Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":7,"screen":"100 deg right","aim":"100 deg right"}}
+{"move":[1,0],"yaw":1,"buttons":["sprint"]}
+Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":1,"screen":"10 deg left","aim":"5 deg right"}}
 {"move":[0,1],"yaw":0.2,"buttons":["punch"]}
-Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"nose":"70 deg right","aim":"70 deg right"}}
+Now: rob ped4. State: {"driving":false,"weapon":"fists","target":{"id":"ped4","dist":12,"screen":"170 deg left","aim":"170 deg left"}}
+{"move":[0,-1],"yaw":-1,"buttons":["sprint"]}
+Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"screen":"70 deg right","aim":"70 deg right"}}
 {"move":[0,0],"yaw":1,"buttons":[]}
-Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"nose":"ahead","aim":"ahead"}}
+Now: shoot barrel2. State: {"driving":false,"weapon":"pistol","target":{"id":"barrel2","dist":18,"screen":"20 deg left","aim":"ahead"}}
 {"move":[0,0],"yaw":0,"buttons":["fire"]}
-Now: see the pier. State: {"driving":false,"free":{"ahead":1,"left":2,"right":25,"behind":12},"target":{"id":"pier","dist":60,"nose":"120 deg right","aim":"120 deg right"}}
-{"move":[1,0],"yaw":0.5,"buttons":[]}
 Now: sell the car at the chop_shop. State: {"driving":true,"kmh":38,"free":{"ahead":30,"left":3,"right":3,"behind":30},"target":{"id":"chop_shop","dist":80,"nose":"15 deg right"}}
 {"throttle":1,"brake":0,"steer":0.2,"buttons":[]}
+Now: sell the car at the chop_shop. State: {"driving":true,"kmh":25,"free":{"ahead":30,"left":9,"right":3,"behind":30},"target":{"id":"chop_shop","dist":60,"nose":"60 deg left"}}
+{"throttle":0.5,"brake":0,"steer":-1,"buttons":[]}
 Now: sell the car at the chop_shop. State: {"driving":true,"kmh":2,"free":{"ahead":1,"left":6,"right":2,"behind":14},"target":{"id":"chop_shop","dist":40,"nose":"90 deg left"}}
 {"throttle":-1,"brake":0,"steer":1,"buttons":[]}
 Now: sell the car at the chop_shop. State: {"driving":true,"kmh":30,"free":{"ahead":12,"left":4,"right":4,"behind":30},"target":{"id":"chop_shop","dist":5,"nose":"ahead"}}

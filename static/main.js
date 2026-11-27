@@ -114,7 +114,7 @@ function press(i) {
 async function control(now, frame) {
   const c = AI.ctl, n = ++c.n; c.flying++; c.sent = now;
   try {
-    const j = await post('api/control', { state: sim.sense(AI.intent.target), goal: AI.goal, step: stepNote().active, intent: AI.intent.intent, frame_no: n }, frame);
+    const j = await post('api/control', { state: sim.sense(AI.intent.target, gfx.heading), goal: AI.goal, step: stepNote().active, intent: AI.intent.intent, frame_no: n }, frame);
     c.lanes = j.lanes;
     if (sim.mode !== 'ai' || n < c.applied) return;
     press(j.inputs); c.applied = n;

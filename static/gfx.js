@@ -160,7 +160,7 @@ export async function createGfx(canvas, sim) {
     const P = sim.player, car = P.state === 'driving' ? P.car : null, human = sim.mode === 'human';
     const want = car ? car.h : P.h, turn = Math.atan2(Math.sin(want - camH), Math.cos(want - camH));
     free = Math.max(0, free - dt);
-    if (car || !human) camH += turn * Math.min(1, dt * (car ? 3.2 : 1.6)); else if (!free) camH += turn * Math.min(1, dt * 0.8);
+    if (car || !human) camH += turn * Math.min(1, dt * (car ? 3.2 : 0.6));   // slow on foot: the controller model's stick is in camera space and its answers are about a second old else if (!free) camH += turn * Math.min(1, dt * 0.8);
     if (car || !human) orbit *= Math.max(0, 1 - dt * (free ? 0 : 1.5));
     const h = camH + orbit, sp = car ? Math.abs(car.speed) : 0, dist = car ? 7.2 + sp * 0.06 : 4.6, up = car ? 2.5 : 2.1, t = P.rag ? P.rag[0].translation() : P;
     focus.lerp(v1.set(t.x, (P.rag ? t.y : P.y) + (car ? 1.0 : 1.5), t.z), Math.min(1, dt * 12));

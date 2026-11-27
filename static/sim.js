@@ -518,20 +518,21 @@ export async function createSim(R, { seed = 7 } = {}) {
     else if (u.kick) startStrike(P, 'kick');
   }
   /* What the controller model is shown with every question. The AI's only senses, in the words a pad player has:
-     the one thing the plan named (bearing off the nose and off the aim, distance), free metres on four sides and own state.
-     No route, no map, no stick values, no compass. */
+     the one thing the plan named (distance and where it is: on foot off the camera's forward, as on the screen the stick is
+     read against, and off the aim; in a car off the nose), free metres on four sides and own state. `cam` is the chase
+     camera's heading (the nose when there is no camera). No route, no map, no stick values, no compass. */
   const COMPASS = Object.fromEntries(DIRS.map((d, i) => [d.toLowerCase(), Math.atan2(Math.sin(i * Math.PI / 4), -Math.cos(i * Math.PI / 4))]));
   const sight = (o, h, y, max) => world.castRay(new R.Ray({ x: o.x, y: o.y + y, z: o.z }, { x: Math.sin(h), y: 0, z: Math.cos(h) }), max, true, undefined, grp(0xffff, G_WORLD))?.timeOfImpact ?? max;
   const off = a => { const d = Math.round(wrap(a) * 180 / Math.PI); return Math.abs(d) < 3 ? 'ahead' : `${Math.abs(d)} deg ${d < 0 ? 'left' : 'right'}`; };   // a target at a larger heading than the nose is on the left
-  sim.sense = target => {
+  sim.sense = (target, cam) => {
     const P = sim.player, c = P.state === 'driving' ? P.car : null, o = c || P, key = String(target ?? '').toLowerCase(), t = resolve(key);
-    const free = a => Math.round(sight(o, o.h + a, c ? 0.2 : 1, 30));
+    const fwd = c ? c.h : cam ?? P.h, free = a => Math.round(sight(o, fwd + a, c ? 0.2 : 1, 30));
     const s = { driving: !!c, kmh: Math.round((c ? c.speed : P.v) * 3.6),
       free: { ahead: free(0), left: free(Math.PI / 2), right: free(-Math.PI / 2), behind: free(Math.PI) }, hp: Math.round(Math.max(0, P.hp)), weapon: P.weapon || 'fists', target: null };
     if (!t) return s;
     const q = t.kind === 'ped' ? t.ped : t.kind === 'barrel' ? t.barrel : t.kind === 'car' ? (c ? t.car : door(t.car, P)) : c ? { x: t.place.road[0], z: t.place.road[1] } : t.place;
     const want = Math.atan2(q.x - o.x, q.z - o.z);
-    s.target = { id: key, kind: t.kind === 'car' && t.car === c ? 'own car' : t.kind, dist: Math.round(hyp(q.x - o.x, q.z - o.z)), nose: off(o.h - want), aim: off(P.aim - want) };
+    s.target = { id: key, kind: t.kind === 'car' && t.car === c ? 'own car' : t.kind, dist: Math.round(hyp(q.x - o.x, q.z - o.z)), ...(c ? { nose: off(fwd - want) } : { screen: off(fwd - want), aim: off(P.aim - want) }) };
     return s;
   };
   function playerStep(P) {
