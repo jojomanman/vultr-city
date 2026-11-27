@@ -171,7 +171,7 @@ export async function createGfx(canvas, sim) {
     if (car || !human) orbit *= Math.max(0, 1 - dt * (free ? 0 : 1.5));
     // In a car the camera trails on a spring: it swings late into a turn (a slide shows as the car turning across the
     // view), falls back and widens with speed, and kicks the field of view out further while the car is gaining speed.
-    const h = camH + orbit, sp = car ? Math.abs(car.speed) : 0, dist = car ? 6.6 + sp * 0.1 : 4.6, up = car ? 2.4 + sp * 0.015 : 2.1, t = P.rag ? P.rag[0].translation() : P;
+    const h = camH + orbit, sp = car ? Math.abs(car.speed) : 0, dist = car ? (car.kind === 'heli' ? 13 : car.kind === 'bike' ? 5.2 : 6.6) + sp * 0.1 : 4.6, up = car ? (car.kind === 'heli' ? 4.5 : 2.4 + sp * 0.015) : 2.1, t = P.rag ? P.rag[0].translation() : P;
     kick += ((dt > 0 ? Math.max(0, (sp - lastSp) / dt) : 0) - kick) * Math.min(1, dt * 3); lastSp = sp;
     focus.lerp(v1.set(t.x, (P.rag ? t.y : P.y) + (car ? 1.0 : 1.5), t.z), Math.min(1, dt * 12));
     let d = dist; while (d > 1.6 && inBuilding(focus.x - Math.sin(h) * d, focus.z - Math.cos(h) * d)) d -= 0.4;

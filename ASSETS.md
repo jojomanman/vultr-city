@@ -27,3 +27,6 @@ from https://github.com/mrdoob/three.js/tree/r170/examples/jsm.
 Sim type to model: `sedan` = `sedan.glb`, `sport` = `carconcept.glb`, `suv` = `suv.glb`; every fourth sedan by id
 (`car4`, `car8`, ...) is `police.glb`, fitted to the sedan collider. The Kit models share the one colour atlas;
 `sedan-sports.glb` is kept but unused.
+
+The motorbike, speedboat and helicopter (`static/vehicles.js`) use no asset files: they are built from three.js
+primitives in code, so there is nothing to license.

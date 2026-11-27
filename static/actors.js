@@ -8,6 +8,7 @@ import { mergeGeometries, toCreasedNormals } from './vendor/addons/BufferGeometr
 import { GLTFLoader } from './vendor/addons/GLTFLoader.js';
 import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
 import { CAR_TYPES, mulberry } from './sim.js';
+import { vehicleView } from './vehicles.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PAINT = { red: 0xa80f16, white: 0xdfe1e4, black: 0x0b0b0d, silver: 0x8d949b, blue: 0x12409a, yellow: 0xd9a60c, green: 0x195c33, orange: 0xd2581a, teal: 0x0f8080, purple: 0x52268f };
@@ -296,7 +297,7 @@ function pedView(p, scene, me = false) {
   const hand = model.getObjectByName('hand_r'), act = {};
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
-  const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), qW = new THREE.Quaternion(), vW = new THREE.Vector3();
+  const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), qW = new THREE.Quaternion(), vW = new THREE.Vector3(), seatAt = new THREE.Vector3();
   /* Down: every bone the sim names takes its body's rotation times the offset it had to that body when the fall began,
      parents first, so the mesh lies exactly as the physics does; the mixer is paused, hands and the lower spine hold
      the pose they fell in. Back up: that lying pose, rebased on the new root, slerps into a crouch, then to standing. */
@@ -316,6 +317,7 @@ function pedView(p, scene, me = false) {
       bone.quaternion.copy(qW.invert().multiply(qT.multiply(q)));
     });
   };
+  let rideState = '', rideT = 0;
   act.Aim_Top.play().setEffectiveWeight(0);   // arms and chest of the aim pose, laid over the legs-only gaits while armed and moving
   /* Crossfade to a clip. A once-clip runs `span` seconds (the sim's own timer; negative = played backwards) and holds its last frame; `tag` restarts it. */
   const play = (name, once = 0, tag = '', span = 0) => {
@@ -327,7 +329,8 @@ function pedView(p, scene, me = false) {
     a.play(); cur = a; return a;
   };
   return Object.assign((dt, cam) => {
-    root.visible = p.state !== 'driving' && (p.isPlayer || Math.hypot(p.x - cam.x, p.z - cam.z) < 110);
+    const ride = p.car?.seat && ['entering', 'driving', 'leaving'].includes(p.state) ? p.car : null;   // on a bike or in the boat the rider shows
+    root.visible = (p.state !== 'driving' || !!ride) && (p.isPlayer || Math.hypot(p.x - cam.x, p.z - cam.z) < 110);
     if (!root.visible) return;
     if (p.weapon !== (gun && gun.userData.kind)) {
       if (gun) hand.remove(gun);
@@ -340,6 +343,11 @@ function pedView(p, scene, me = false) {
       root.position.set(p.x, p.y, p.z);
       if (p.rag.names) return follow();
       return mixer.update(dt);   // a mirror has no bodies, only where the server's torso lies: the fall clip
+    } else if (ride) {   // get on: sit down onto the seat from where you stand; ride; get off: stand up out of it
+      wasRag = false; ride.seat.getWorldPosition(seatAt); ride.seat.getWorldQuaternion(root.quaternion);
+      rideT = rideState === p.state ? rideT + dt : 0; rideState = p.state;   // own clock: a mirrored person has no sim timer
+      if (p.state === 'entering') { root.position.set(p.x, p.y, p.z).lerp(seatAt, clamp(rideT / 0.65, 0, 1)); play('Sitting_Enter', 1, '', 0.65); }
+      else { root.position.copy(seatAt); if (p.state === 'leaving') play('Sitting_Exit', 1, '', 0.45); else play('Driving_Loop'); }
     } else {
       if (wasRag) {
         wasRag = false; pelvis.getWorldPosition(vW); pelvis.getWorldQuaternion(qW);
@@ -404,7 +412,7 @@ export async function createActors(scene, sim, glow) {
     const gltf = await Promise.all(Object.values(CAR_GLB).map(n => rig.loadAsync(`./models/cars/${n}.glb`)));
     Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = (t === 'sport' ? fitConcept : fitCar)(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
   }
-  const views = [...sim.cars.map(c => carView(c, scene, glow)), ...sim.peds.map(p => pedView(p, scene))], mine = new Map();   // player -> view: in the shared city players come and go
+  const views = [...sim.cars.map(c => c.kind === 'car' ? carView(c, scene, glow) : vehicleView(c, scene, glow, PAINT[c.color])), ...sim.peds.map(p => pedView(p, scene))], mine = new Map();   // player -> view: in the shared city players come and go
   return (dt, cam) => {
     for (const q of sim.players) if (!mine.has(q)) mine.set(q, pedView(q, scene, q === sim.player));
     for (const [q, v] of mine) if (!sim.players.includes(q)) { scene.remove(v.root); mine.delete(q); }

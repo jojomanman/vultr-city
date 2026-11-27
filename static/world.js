@@ -4,7 +4,7 @@
    Layer 1 = things the wet-road mirror pass must not draw (the ground itself, the sea, ground decals). */
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
-import { ROAD_HW, CURB, RAIL_Z, PLACES, roadDist, groundH, mulberry } from './sim.js';
+import { ROAD_HW, CURB, RAIL_Z, PIER, PLACES, roadDist, groundH, mulberry } from './sim.js';
 
 const NOISE = /* glsl */`
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -316,9 +316,10 @@ export function buildWorld(scene, map, U) {
   inst(new THREE.CylinderGeometry(0.15, 0.3, 2.6, 10).translate(0, 1.3, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
 
   // ---- promenade rail, pier and its wheel ----
-  const posts = []; for (let x = -96; x <= 96; x += 2.4) posts.push({ p: V(x, CURB, RAIL_Z) });
+  const posts = []; for (let x = -96; x <= 96; x += 2.4) if (x < PIER.x0 || x > PIER.x1) posts.push({ p: V(x, CURB, RAIL_Z) });
+  posts.push({ p: V(PIER.x0, CURB, RAIL_Z) }, { p: V(PIER.x1, CURB, RAIL_Z) });   // the rail opens onto the pier
   inst(new THREE.BoxGeometry(0.08, 1.1, 0.08).translate(0, 0.55, 0), metal, posts);
-  inst(new THREE.BoxGeometry(192, 0.07, 0.12), metal, [{ p: V(0, CURB + 1.1, RAIL_Z) }, { p: V(0, CURB + 0.55, RAIL_Z) }]);
+  inst(new THREE.BoxGeometry(1, 0.07, 0.12), metal, [[-96, PIER.x0], [PIER.x1, 96]].flatMap(([a, b]) => [1.1, 0.55].map(y => ({ p: V((a + b) / 2, CURB + y, RAIL_Z), s: V(b - a, 1, 1) }))));
   const pier = PLACES.find(p => p.name === 'pier'), wood = new THREE.MeshStandardMaterial({ color: 0x3a2c22, roughness: 0.8 });
   inst(new THREE.BoxGeometry(10, 0.4, 44), wood, [{ p: V(pier.x, 0.05, RAIL_Z + 22.3) }]);
   const legs = []; for (let z = 4; z < 44; z += 6) for (const s of [-4.5, 4.5]) legs.push({ p: V(pier.x + s, -1.2, RAIL_Z + z) });
