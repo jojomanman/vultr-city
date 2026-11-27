@@ -106,7 +106,7 @@ export async function createGfx(canvas, sim) {
   // Breakables: a mesh per prop that still stands, a fixed pool for debris, a water column per hydrant. The sim owns all state.
   const wood = new THREE.MeshStandardMaterial({ color: 0x5a4029, roughness: 0.9 }), glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.9, side: THREE.DoubleSide, depthWrite: false });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xc8281e, roughness: 0.5, metalness: 0.4 }), poleMat = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.8 });
-  const jetMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fe8ff).multiplyScalar(1.6), transparent: true, opacity: 0.55, depthWrite: false });
+  const jetMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fe8ff).multiplyScalar(1.6), transparent: true, opacity: 0.35, depthWrite: false });
   const PROP = { glass: [new THREE.PlaneGeometry(1, 1), glassMat], crate: [new THREE.BoxGeometry(0.9, 0.9, 0.9), wood], fence: [new THREE.BoxGeometry(4, 1.1, 0.12), wood], hydrant: [new THREE.CylinderGeometry(0.2, 0.25, 0.8, 10).translate(0, 0.4, 0), hydrantMat] };
   const propViews = sim.props.filter(p => PROP[p.kind]).map(p => {
     const m = new THREE.Mesh(...PROP[p.kind]); m.castShadow = p.kind !== 'glass' && p.kind !== 'fence';
