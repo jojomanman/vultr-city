@@ -53,5 +53,6 @@ if (process.argv[2] === 'load') {
   if (mins) { pace(frame); setInterval(report, 60000); } else { for (let i = 0; i < 3600; i++) frame(); report(); }
 } else {
   createInterface({ input: process.stdin }).on('line', l => { try { on(JSON.parse(l)); } catch { /* a bad line is dropped, the world goes on */ } }).on('close', () => process.exit(0));
+  process.stdout.on('error', () => process.exit(0));   // app.py went away: so does its world
   pace(() => { const s = tick(); if (s) process.stdout.write(s + '\n'); });
 }

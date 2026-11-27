@@ -23,9 +23,15 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   `sim.test.mjs`), and `server/world.mjs` steps it at 60 Hz, reads `{t:'join'|'leave'|'pad'}` lines on stdin and prints
   a `{t:'snap'}` line 20 times a second. `node server/world.mjs load 50` on the VM (4 cores): tick p50 4.3 ms, p99 9.3 ms
   of 16.7 ms, 161 MB; a snapshot is 6.3 kB as JSON, so 50 players = 51 Mbit/s out at 20 Hz: needs a compact or
-  nearby-only snapshot before the event. Missing: the WebSocket in app.py, the browser as a mirror of the snapshots
-  (interpolated), auto name and instant join, caps, reconnect, per-player cash and stats (one shared `sim.cash` today),
-  `MemoryMax` (300M) raised for node, a 50-socket load test.
+  nearby-only snapshot before the event.
+- The socket (this branch, `r6-mp`): app.py runs `server/world.mjs` as a child (restarted when it dies, players rejoined)
+  and serves `/ws`: opening it is joining (auto name `guest-xxx`, `?name=`, `?id=` takes the same character back within
+  30 s), first message `{t:'you',id,name}`, then snapshots; the client sends `{pad:{...}}`, at most 30/s. Caps: 60
+  players, 50 per IP (an event's Wi-Fi is one IP). `test/mp_test.py 20 10`: 20 sockets each get 20.1 snapshots/s, the
+  reconnect gets its character back. Needs `websockets` (requirements.txt) and node on the host.
+  Missing before it can go live: the browser as a mirror of the snapshots (interpolated; `sim.apply`), per-player cash
+  and stats (one shared `sim.cash` today), `MemoryMax` 300M -> ~700M in install.sh (node is 150-190 MB), the world
+  idling while nobody is in it, AI characters as players, a 50-socket run on the VM.
 - Controller on Vultr with 5 analog bars: branch `r5-bars` (driver.py prompt, examples, grammar, `read_inputs`;
   `test/jev_bench.py`, `test/pipeline_bench.py`). Not on master: app.py, main.js and sim.js there still speak the old
   inputs. Measured 18:09 with deepseek-v4.1-flash: one call 0.6 s; 8 in flight, one sent every 100 ms = 9.0 decisions/s
