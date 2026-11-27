@@ -218,12 +218,14 @@ export function buildWorld(scene, map, U) {
 
   // ---- street lamps ----
   const metal = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.8 });
-  const lampAt = map.lamps.map(l => ({ ...l, bx: l.x + Math.sin(l.h) * 1.7, bz: l.z + Math.cos(l.h) * 1.7 }));
-  inst(new THREE.CylinderGeometry(0.06, 0.1, 5.4, 8).translate(0, 2.7, 0), metal, lampAt.map(l => ({ p: V(l.x, CURB, l.z) })));
-  inst(new THREE.BoxGeometry(0.09, 0.07, 1.9).translate(0, 5.5, 0.85), metal, lampAt.map(l => ({ p: V(l.x, CURB, l.z), ry: l.h })));
-  inst(new THREE.BoxGeometry(0.3, 0.05, 0.6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc98a).multiplyScalar(6) }), lampAt.map(l => ({ p: V(l.bx, CURB + 5.44, l.bz), ry: l.h })), { shadow: false });
+  const lampAt = map.lamps.map(l => ({ ...l, src: l, bx: l.x + Math.sin(l.h) * 1.7, bz: l.z + Math.cos(l.h) * 1.7 }));
+  const lampParts = [   // pole, arm, bulb: hidden for a lamp the sim has knocked over, its pole then lives on as debris
+    inst(new THREE.CylinderGeometry(0.06, 0.1, 5.4, 8).translate(0, 2.7, 0), metal, lampAt.map(l => ({ p: V(l.x, CURB, l.z) }))),
+    inst(new THREE.BoxGeometry(0.09, 0.07, 1.9).translate(0, 5.5, 0.85), metal, lampAt.map(l => ({ p: V(l.x, CURB, l.z), ry: l.h }))),
+    inst(new THREE.BoxGeometry(0.3, 0.05, 0.6), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffc98a).multiplyScalar(6) }), lampAt.map(l => ({ p: V(l.bx, CURB + 5.44, l.bz), ry: l.h })), { shadow: false })];
+  const poolBase = pools.length;
   for (const l of lampAt) pools.push({ p: V(l.bx, groundH(l.bx, l.bz) + 0.03, l.bz), s: V(13, 1, 13), color: new THREE.Color(0xffb46a).multiplyScalar(0.42) });
-  inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), pools, { shadow: false, layer: 1 });
+  const poolMesh = inst(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), pools, { shadow: false, layer: 1 });
 
   // ---- palms ----
   const trunk = new THREE.CylinderGeometry(0.13, 0.2, 6.2, 8, 8).translate(0, 3.1, 0), tp = trunk.attributes.position;
@@ -269,5 +271,8 @@ export function buildWorld(scene, map, U) {
   sign('PIER', 0x22e6ff, pier.x, 5.6, RAIL_Z + 1.2, Math.PI, 1.8);
   for (const s of [-1, 1]) inst(new THREE.BoxGeometry(0.25, 6.6, 0.25).translate(0, 3.3, 0), metal, [{ p: V(pier.x + s * 4.2, CURB, RAIL_Z + 1.2) }]);
 
-  return { lamps: lampAt, glow, update(t) { wheel.rotation.z = t * 0.12; seaN.offset.set(t * 0.012, t * 0.02); } };
+  const gone = new THREE.Matrix4().makeScale(0, 0, 0), out = new Set();
+  return { lamps: lampAt, glow, update(t) {
+    lampAt.forEach((l, i) => { if (!l.src.dead || out.has(i)) return; out.add(i); for (const m of [...lampParts, poolMesh]) { m.setMatrixAt(m === poolMesh ? poolBase + i : i, gone); m.instanceMatrix.needsUpdate = true; } });
+    wheel.rotation.z = t * 0.12; seaN.offset.set(t * 0.012, t * 0.02); } };
 }
