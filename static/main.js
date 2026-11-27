@@ -188,8 +188,10 @@ function brain(now) {
   };
   AI.event = AI.event || bigEvent();
   /* Changing its mind (Jonas 19:31 "changing ones mind after 10 s or if not succeesing to walk somewhere"): 10 s without the
-     step's target getting nearer fails the step like a "failed" verdict, and the planner picks another way or another goal. */
-  if (AI.plan && AI.stat[AI.active] && !AI.failed && ego.target && ego.noProgress >= GIVE_UP_S) {
+     step's target getting nearer fails the step like a "failed" verdict, and the planner picks another way or another goal.
+     The step itself must be 10 s old too (a new step on the same target inherits the clock), and 3 m off: near it the
+     step is about doing, not walking. */
+  if (AI.plan && AI.stat[AI.active] && !AI.failed && ego.target && ego.noProgress >= GIVE_UP_S && now - AI.stepAt >= GIVE_UP_S * 1000 && ego.dist > 3) {
     AI.stat[AI.active] = 'failed'; AI.failAt = now; AI.replans++; AI.lost++;
     AI.failed = `${AI.plan.steps[AI.active]} (no progress toward ${ego.target.key} for ${GIVE_UP_S} s${ego.blocked ? `, blocked by a ${ego.blocked}` : ''})`;
     AI.gaveUp = { at: now, text: `changed mind: no progress ${GIVE_UP_S} s` };
