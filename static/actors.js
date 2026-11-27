@@ -11,7 +11,7 @@ import { CAR_TYPES, mulberry } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PAINT = { red: 0xa80f16, white: 0xdfe1e4, black: 0x0b0b0d, silver: 0x8d949b, blue: 0x12409a, yellow: 0xd9a60c, green: 0x195c33, orange: 0xd2581a, teal: 0x0f8080, purple: 0x52268f };
-const CAR_GLB = { sedan: 'sedan', sport: 'carconcept', suv: 'suv', police: 'police' };
+const CAR_GLB = { sedan: 'sedan', sport: 'carconcept', suv: 'suv', truck: 'truck', police: 'police' };
 const isPolice = c => c.type === 'sedan' && +c.id.slice(3) % 4 === 0;
 const CREASE = 0.7;   // rad: the Kit's facets meet at under ~40 deg on its rounded parts, so shading smooths across them and keeps real edges
 /* Material slots of both kinds of model, then each model's own; each car gets its own paint, lamps and plate. */

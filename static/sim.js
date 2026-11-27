@@ -10,10 +10,15 @@ export const ROAD_HW = 7.5, CURB = 0.13, LANE = 1.9, RAIL_Z = 61.8;
 export const NODES = [[-84, -48], [0, -48], [84, -48], [-84, 48], [0, 48], [84, 48]];
 export const EDGES = [[0, 1], [1, 2], [3, 4], [4, 5], [0, 3], [1, 4], [2, 5]];
 const ADJ = NODES.map((_, i) => EDGES.filter(e => e.includes(i)).map(e => (e[0] === i ? e[1] : e[0])));
+/* Handling per type (test/handling.mjs prints what it adds up to): k = spring rate per kg, roll = how high the weight
+   sits for leaning, squat and dive (Rapier's ray-cast wheels push at the centre of mass, so a car never leans by itself),
+   grip = [front, rear] peak tyre grip, slide = the share of it left once a tyre slides past its peak (below 1 a slide
+   keeps going until you catch it: that is what makes a drift), fade = how much the wheel's lock shrinks with speed. */
 export const CAR_TYPES = {
-  sedan: { hx: 0.92, hy: 0.40, hz: 2.25, cabin: [0.78, 0.30, 1.15, -0.15], clear: 0.17, mass: 1400, force: 6500, top: 44, brake: 95, steer: 0.62, wb: 1.38, track: 0.80, r: 0.33, drive: [1, 0], grip: [1.7, 1.6], value: 900 },
-  sport: { hx: 0.96, hy: 0.34, hz: 2.20, cabin: [0.76, 0.26, 0.95, -0.30], clear: 0.13, mass: 1300, force: 10500, top: 62, brake: 110, steer: 0.58, wb: 1.33, track: 0.84, r: 0.34, drive: [0, 1], grip: [1.9, 1.65], value: 3200 },
-  suv: { hx: 1.00, hy: 0.50, hz: 2.35, cabin: [0.90, 0.36, 1.50, -0.25], clear: 0.26, mass: 2000, force: 8200, top: 42, brake: 125, steer: 0.60, wb: 1.45, track: 0.86, r: 0.38, drive: [0.5, 0.5], grip: [1.6, 1.5], value: 1600 },
+  sedan: { hx: 0.92, hy: 0.40, hz: 2.25, cabin: [0.78, 0.30, 1.15, -0.15], clear: 0.17, mass: 1400, force: 6500, top: 44, brake: 95, steer: 0.62, wb: 1.38, track: 0.80, r: 0.33, drive: [1, 0], grip: [1.05, 1.0], slide: 0.72, k: 26, roll: 0.3, fade: 0.04, value: 900 },
+  sport: { hx: 0.96, hy: 0.34, hz: 2.20, cabin: [0.76, 0.26, 0.95, -0.30], clear: 0.13, mass: 1300, force: 10500, top: 62, brake: 115, steer: 0.58, wb: 1.33, track: 0.84, r: 0.34, drive: [0, 1], grip: [1.3, 1.12], slide: 0.6, k: 38, roll: 0.15, fade: 0.035, value: 3200 },
+  suv: { hx: 1.00, hy: 0.50, hz: 2.35, cabin: [0.90, 0.36, 1.50, -0.25], clear: 0.26, mass: 2000, force: 8200, top: 42, brake: 115, steer: 0.60, wb: 1.45, track: 0.86, r: 0.38, drive: [0.5, 0.5], grip: [0.95, 0.95], slide: 0.78, k: 21, roll: 0.45, fade: 0.045, value: 1600 },
+  truck: { hx: 1.05, hy: 0.55, hz: 2.70, cabin: [0.95, 0.45, 1.05, 0.85], clear: 0.32, mass: 3400, force: 11500, top: 33, brake: 170, steer: 0.52, wb: 1.75, track: 0.92, r: 0.44, drive: [0, 1], grip: [0.82, 0.88], slide: 0.82, k: 17, roll: 0.5, fade: 0.05, value: 1400 },
 };
 export const PLACES = [
   { name: 'chop_shop', label: 'Chop shop', x: -40, z: -57.5, road: [-40, -48] },
@@ -23,7 +28,7 @@ export const PLACES = [
   { name: 'arcade', label: 'Arcade', x: 93.5, z: -12, road: [84, -12] },
 ];
 const COLORS = ['red', 'white', 'black', 'silver', 'blue', 'yellow', 'green', 'orange', 'teal', 'purple'];
-const SUSP_K = 28, SUSP_REST = 0.30, DT = 1 / 60;
+const SUSP_REST = 0.30, DT = 1 / 60;
 const G_WORLD = 1, G_CAR = 2, G_PED = 4, G_RAG = 8;
 const grp = (member, filter) => (member << 16) | filter;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -160,14 +165,14 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const col = d => world.createCollider(d.setDensity(0).setFriction(0.35).setRestitution(0.12).setCollisionGroups(grp(G_CAR, 0xffff)), body);
     col(R.ColliderDesc.cuboid(T.hx, T.hy, T.hz));
     col(R.ColliderDesc.cuboid(T.cabin[0], T.cabin[1], T.cabin[2]).setTranslation(0, T.hy + T.cabin[1], T.cabin[3]));
-    const veh = world.createVehicleController(body), connY = T.r - T.clear - T.hy + SUSP_REST - 9.81 / (4 * SUSP_K);
+    const veh = world.createVehicleController(body), connY = T.r - T.clear - T.hy + SUSP_REST - 9.81 / (4 * T.k);
     [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(([sx, sz], i) => {
       veh.addWheel({ x: sx * T.track, y: connY, z: sz * T.wb }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, SUSP_REST, T.r);
-      veh.setWheelSuspensionStiffness(i, SUSP_K); veh.setWheelSuspensionCompression(i, 3.2); veh.setWheelSuspensionRelaxation(i, 5.0);
-      veh.setWheelMaxSuspensionTravel(i, 0.22); veh.setWheelMaxSuspensionForce(i, T.mass * 30); veh.setWheelFrictionSlip(i, T.grip[i < 2 ? 0 : 1]);
+      veh.setWheelSuspensionStiffness(i, T.k); veh.setWheelSuspensionCompression(i, 3.2); veh.setWheelSuspensionRelaxation(i, 5.0);
+      veh.setWheelMaxSuspensionTravel(i, 0.16 + 0.5 / T.k * 4); veh.setWheelMaxSuspensionForce(i, T.mass * 30); veh.setWheelFrictionSlip(i, T.grip[i < 2 ? 0 : 1]);
     });
     const c = { id: 'car' + (sim.cars.length + 1), type, T, color, body, veh, connY, x, y, z, h, vx: 0, vz: 0, speed: 0, up: 1,
-      steer: 0, throttle: 0, braking: false, skid: 0, damage: 0, dents: [], gen: 0, driver: null, brain: null, mem: {}, stuck: 0, flipped: 0, yieldT: 0, panic: 0,
+      steer: 0, throttle: 0, braking: false, skid: 0, slip: [0, 0], stun: 0, wy: 0, ax: 0, az: 0, parts: 0, damage: 0, dents: [], gen: 0, driver: null, brain: null, mem: {}, stuck: 0, flipped: 0, yieldT: 0, panic: 0,
       susp: [SUSP_REST, SUSP_REST, SUSP_REST, SUSP_REST], spin: [0, 0, 0, 0] };
     sim.cars.push(c);
     return c;
@@ -175,34 +180,50 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   function applyControls(c, u) {
     const T = c.T, v = c.speed, power = c.damage >= 1 ? 0 : 1 - 0.5 * c.damage;
     c.steer += clamp(clamp(u.steer || 0, -1, 1) - c.steer, -4.5 * DT, 4.5 * DT);
-    const ang = -c.steer * T.steer / (1 + Math.abs(v) * 0.05);
+    const ang = -c.steer * T.steer / (1 + Math.abs(v) * T.fade);
     let thr = clamp(u.throttle || 0, -1, 1), brake = clamp(u.brake || 0, 0, 1) * T.brake, force = 0;
     if (thr > 0) force = v < T.top ? thr * T.force * power * (1 - 0.55 * Math.max(0, v) / T.top) : 0;
     else if (thr < 0) { if (v > 1.5) brake = Math.max(brake, -thr * T.brake); else if (v > -8) force = thr * T.force * 0.6 * power; }
     c.throttle = thr; c.braking = brake > 1 || u.handbrake;
+    // A tyre past its peak slip angle slides on less grip than it held with, and a driven tyre spends grip on pushing,
+    // so full power on a rear-driven car steps the tail out. A car just hit hard skates for a moment (spins out).
+    const fall = a => clamp(1 - (a - 0.14) * 3, T.slide, 1), push = thr > 0 ? thr * Math.min(1, force / (T.mass * 2.5 * T.grip[1])) : 0;
+    const gripF = T.grip[0] * fall(c.slip[0]), gripR = T.grip[1] * fall(c.slip[1]) * (1 - 0.45 * push * T.drive[1]) * (u.handbrake ? 0.45 : 1), stun = c.stun > 0 ? 0.4 : 1;
     for (let i = 0; i < 4; i++) {
       const front = i < 2;
       c.veh.setWheelSteering(i, front ? ang : 0);
       c.veh.setWheelEngineForce(i, force * T.drive[front ? 0 : 1] / 2);
       c.veh.setWheelBrake(i, u.handbrake && !front ? T.brake * 1.6 : brake * (front ? 0.62 : 0.38));
-      if (!front) c.veh.setWheelFrictionSlip(i, u.handbrake ? T.grip[1] * 0.45 : T.grip[1]);
+      c.veh.setWheelFrictionSlip(i, (front ? gripF : gripR) * stun);
     }
+    // Weight transfer: the tyres' push acts at the road, below the weight, so the body leans out of a turn, squats
+    // under power and dives under braking. Rapier applies it at the centre of mass, so it is added here.
+    const a = hyp(c.ax, c.az), k = a > 14 ? 14 / a : 1;
+    if (a > 0.05) c.body.applyTorqueImpulse({ x: -T.roll * T.mass * c.az * k * DT, y: 0, z: T.roll * T.mass * c.ax * k * DT }, true);
   }
   function readCar(c) {
     const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), T = c.T;
     const fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
     c.x = p.x; c.y = p.y; c.z = p.z; c.q = q; c.h = Math.atan2(fx, fz); c.up = 1 - 2 * (q.x * q.x + q.z * q.z);
     const sh = Math.sin(c.h), ch = Math.cos(c.h), dvx = v.x - c.vx, dvz = v.z - c.vz, hit = hyp(dvx, dvz);
+    c.ax = c.fresh ? 0 : dvx / DT; c.az = c.fresh ? 0 : dvz / DT; c.stun = Math.max(0, c.stun - DT);
     if (hit > 1.1 && !c.fresh) {   // a jolt no tyre can make is a collision; the dent sits where the push came from
       const lx = -(dvx * ch - dvz * sh) / hit, lz = -(dvx * sh + dvz * ch) / hit, k = Math.min(T.hx / Math.abs(lx || 1e-6), T.hz / Math.abs(lz || 1e-6));
       c.damage = Math.min(1, c.damage + (hit - 1) * 0.045);
       if (c.dents.length < 12) c.dents.push({ x: lx * k, z: lz * k, depth: Math.min(0.32, hit * 0.035) });
-      sim.events.push({ type: 'impact', car: c, sev: hit, x: c.x + (lx * k) * ch + (lz * k) * sh, y: c.y, z: c.z - (lx * k) * sh + (lz * k) * ch });
+      const ix = c.x + (lx * k) * ch + (lz * k) * sh, iz = c.z - (lx * k) * sh + (lz * k) * ch;
+      sim.events.push({ type: 'impact', car: c, sev: hit, x: ix, y: c.y, z: iz });
+      // A blow off the centre line already turns the car a little; that turn is doubled and the tyres let go for a moment,
+      // so the spin plays out instead of being gripped away. A hard one tears off a bumper or a door.
+      const w = c.body.angvel();
+      if (hit > 2.5) { c.body.setAngvel({ x: w.x, y: w.y + clamp((w.y - c.wy) * 1.2, -3, 3), z: w.z }, true); c.stun = Math.min(1.2, hit * 0.12); }
+      if (hit > 5.5 && c.parts < 4) { c.parts++; sim.events.push({ type: 'part', car: c, x: ix, y: c.y + 0.1, z: iz, vx: c.vx - dvx * 0.4, vz: c.vz - dvz * 0.4, part: Math.abs(lz) > Math.abs(lx) ? 'bumper' : 'door' }); }
       if (c.driver?.isPlayer) { sim.stats.crashes++; if (hit > 3) say(`crashed ${c.id} at ${Math.round(Math.abs(c.speed) * 3.6)} km/h`); }
       else if (c.brain && hit > 3) c.panic = 8;
     }
     c.fresh = false; c.vx = v.x; c.vz = v.z; c.speed = v.x * sh + v.z * ch;
-    const w = c.body.angvel(), lat = (v.x * ch - v.z * sh) - w.y * T.wb;   // sideways speed of the rear axle
+    const w = c.body.angvel(), side = v.x * ch - v.z * sh, lat = side - w.y * T.wb, fwd = Math.abs(c.speed) + 1;   // lat = sideways speed of the rear axle
+    c.slip[0] = Math.abs(Math.atan2(side + w.y * T.wb, fwd) - (c.veh.wheelSteering(0) ?? 0)); c.wy = w.y; c.slip[1] = Math.abs(Math.atan2(lat, fwd));   // slip angle per axle, rad
     let ground = 0;
     for (let i = 0; i < 4; i++) { c.susp[i] = c.veh.wheelSuspensionLength(i) ?? SUSP_REST; c.spin[i] = c.veh.wheelRotation(i) ?? 0; ground += c.veh.wheelIsInContact(i) ? 1 : 0; }
     c.skid = ground >= 2 && Math.abs(c.speed) + Math.abs(lat) > 4 ? clamp((Math.abs(lat) - 1.6) / 4, 0, 1) : 0;
@@ -604,10 +625,18 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const car = sim.cars.find(c => c.id === key), ped = sim.peds.find(p => p.id === key), place = PLACES.find(p => p.name === key), barrel = sim.barrels.find(b => b.id === key && !b.gone);
     return car ? { kind: 'car', car } : ped ? { kind: 'ped', ped } : place ? { kind: 'place', place } : barrel ? { kind: 'barrel', barrel } : null;
   }
+  /* Stopped: step out. Moving: bail out, a dive out of the door that the car's speed turns into a tumble above 8 m/s,
+     while the car rolls on driverless and crashes wherever it goes. */
   function exitCar(P) {
-    const c = P.car;
-    if (Math.abs(c.speed) > 3) return;
-    unseat(P, c); c.brain = null; applyControls(c, { handbrake: true });
+    const c = P.car, v = Math.abs(c.speed);
+    unseat(P, c); c.brain = null;
+    if (v <= 3) return applyControls(c, { handbrake: true });
+    const [lx] = local(c, P.x, P.z), out = Math.sign(lx) || 1, sh = Math.sin(c.h), ch = Math.cos(c.h);
+    const ox = out * ch * 3.5, oz = -out * sh * 3.5;   // the car's left (+x local) in world axes, times the dive speed
+    sim.events.push({ type: 'bail', x: P.x, y: P.y + 0.8, z: P.z, speed: v });
+    if (v > 8) { P.hp -= (v - 8) * 1.5; P.lastHit = sim.time; knock(P, c.vx * 0.75 + ox, 2.2, c.vz * 0.75 + oz); }
+    else P.body.setLinvel({ x: c.vx * 0.5 + ox, y: 1.5, z: c.vz * 0.5 + oz }, true);
+    if (P.isPlayer) say(`bailed out of ${c.id} at ${Math.round(v * 3.6)} km/h`);
   }
   function deliver(c) {
     const pay = Math.round(c.T.value * (1 - 0.7 * c.damage) / 10) * 10;
@@ -735,8 +764,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     p.body.setTranslation({ x: p.x, y: groundH(p.x, p.z) + 0.03, z: p.z }, true);
     p.wallet = wallet(i); sim.peds.push(p);
   }
-  const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv'];
-  for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan']])
+  const types = ['sedan', 'sport', 'suv', 'sedan', 'truck', 'sedan', 'suv'];
+  for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan'], [-20, 54.2, -Math.PI / 2, 'truck']])
     makeCar(type, x, z, h, COLORS[Math.floor(rnd() * COLORS.length)]);
   types.forEach((type, i) => {
     const e = EDGES[i % EDGES.length], l = i % 2 ? lane(e[0], e[1]) : lane(e[1], e[0]), k = 0.25 + rnd() * 0.5, x = l.s.x + l.dx * l.len * k, z = l.s.z + l.dz * l.len * k;
@@ -873,7 +902,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
-      else if (!c.driver) applyControls(c, { handbrake: true });
+      else if (!c.driver) applyControls(c, Math.abs(c.speed) > 2 ? { brake: 0.06 } : { handbrake: true });   // a bailed-out car rolls on, slowing
       else if (c.body.isSleeping()) c.body.wakeUp();   // a parked car sleeps; engine force alone does not wake it
       if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
     }

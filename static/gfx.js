@@ -11,7 +11,7 @@ import { GTAOPass } from './vendor/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
 import { buildWorld } from './world.js';
-import { CURB } from './sim.js';
+import { CURB, groundH } from './sim.js';
 import { createActors } from './actors.js';
 
 export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-road pass size relative to the frame
@@ -96,8 +96,12 @@ export async function createGfx(canvas, sim) {
   const U = { refl: { value: null }, reflM: { value: new THREE.Matrix4() }, wet: { value: 1 } };
   const world = buildWorld(scene, sim.map, U), actors = await createActors(scene, sim, world.glow);
   const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false);
+  const debris = Array.from({ length: 12 }, () => {   // torn-off car parts, drawn only: they never block anything
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.35, clearcoat: 1 }));
+    m.castShadow = true; m.visible = false; m.age = 0; m.v = new THREE.Vector3(); m.w = new THREE.Vector3(); scene.add(m); return m;
+  });
 
-  let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false;
+  let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false, kick = 0, lastSp = 0;
   const size = new THREE.Vector2(), focus = new THREE.Vector3(sim.player.x, 1, sim.player.z), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
   // Fuel barrels and grenades in flight: a handful of plain meshes, kept beside the explosion that ends them.
   const barrelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), barrelMat = new THREE.MeshStandardMaterial({ color: 0xd2281e, roughness: 0.4, metalness: 0.65 });
@@ -163,16 +167,19 @@ export async function createGfx(canvas, sim) {
     const P = sim.player, car = P.state === 'driving' ? P.car : null, human = sim.mode === 'human';
     const want = car ? car.h : P.h, turn = Math.atan2(Math.sin(want - camH), Math.cos(want - camH));
     free = Math.max(0, free - dt);
-    if (car || !human) camH += turn * Math.min(1, dt * (car ? 3.2 : 0.6));   // slow on foot: the controller model's stick is in camera space and its answers are about a second old else if (!free) camH += turn * Math.min(1, dt * 0.8);
+    if (car || !human) camH += turn * Math.min(1, dt * (car ? 2.4 : 0.6));   // slow on foot: the controller model's stick is in camera space and its answers are about a second old else if (!free) camH += turn * Math.min(1, dt * 0.8);
     if (car || !human) orbit *= Math.max(0, 1 - dt * (free ? 0 : 1.5));
-    const h = camH + orbit, sp = car ? Math.abs(car.speed) : 0, dist = car ? 7.2 + sp * 0.06 : 4.6, up = car ? 2.5 : 2.1, t = P.rag ? P.rag[0].translation() : P;
+    // In a car the camera trails on a spring: it swings late into a turn (a slide shows as the car turning across the
+    // view), falls back and widens with speed, and kicks the field of view out further while the car is gaining speed.
+    const h = camH + orbit, sp = car ? Math.abs(car.speed) : 0, dist = car ? 6.6 + sp * 0.1 : 4.6, up = car ? 2.4 + sp * 0.015 : 2.1, t = P.rag ? P.rag[0].translation() : P;
+    kick += ((dt > 0 ? Math.max(0, (sp - lastSp) / dt) : 0) - kick) * Math.min(1, dt * 3); lastSp = sp;
     focus.lerp(v1.set(t.x, (P.rag ? t.y : P.y) + (car ? 1.0 : 1.5), t.z), Math.min(1, dt * 12));
     let d = dist; while (d > 1.6 && inBuilding(focus.x - Math.sin(h) * d, focus.z - Math.cos(h) * d)) d -= 0.4;
     v2.set(focus.x - Math.sin(h) * d, focus.y + up * (0.5 + 0.5 * d / dist), focus.z - Math.cos(h) * d);
-    camera.position.lerp(v2, Math.min(1, dt * 9));
+    camera.position.lerp(v2, Math.min(1, dt * (car ? 4.5 : 9)));
     shake = Math.max(0, shake - dt * 2.5);
     camera.position.x += (Math.random() - 0.5) * shake * 0.25; camera.position.y += (Math.random() - 0.5) * shake * 0.2;
-    camera.fov = 58 + Math.min(14, sp * 0.4); camera.updateProjectionMatrix();
+    camera.fov = 58 + Math.min(16, sp * 0.4) + Math.min(7, kick * 0.9); camera.updateProjectionMatrix();
     camera.lookAt(focus.x + Math.sin(h) * 3, focus.y + 0.2, focus.z + Math.cos(h) * 3);
   }
 
@@ -182,7 +189,13 @@ export async function createGfx(canvas, sim) {
         const n = Math.min(40, 6 + e.sev * 5);
         for (let i = 0; i < n; i++) sparks.emit({ x: e.x, y: e.y + 0.1, z: e.z, vx: (Math.random() - 0.5) * 9 + e.car.vx * 0.4, vy: 1 + Math.random() * 5, vz: (Math.random() - 0.5) * 9 + e.car.vz * 0.4, life: 0.35 + Math.random() * 0.6, size: 0.05 + Math.random() * 0.05, r: 9, g: 4.2, b: 1.1, a: 1, grav: 12 });
         for (let i = 0; i < 4; i++) smoke.emit({ x: e.x, y: e.y + 0.2, z: e.z, vx: (Math.random() - 0.5) * 2, vy: 0.8 + Math.random(), vz: (Math.random() - 0.5) * 2, life: 1.4, size: 0.5, grow: 1.4, r: 0.5, g: 0.48, b: 0.46, a: 0.3, drag: 1 });
-        if (e.car === sim.player.car) shake = Math.min(1.2, shake + e.sev * 0.12);
+        if (e.car === sim.player.car) shake = Math.min(1.8, shake + e.sev * 0.18);
+        else shake = Math.min(1, shake + e.sev * 2 / (8 + Math.hypot(e.x - sim.player.x, e.z - sim.player.z)));
+      } else if (e.type === 'part') {   // a bumper or a door in the car's paint, tumbling off and bouncing down the road
+        const d = debris.find(m => !m.visible) || debris.reduce((a, b) => (a.age > b.age ? a : b));
+        d.material.color.set(e.car.color); d.scale.set(...(e.part === 'door' ? [0.08, 0.9, 1.1] : [1.7, 0.35, 0.12]));
+        d.position.set(e.x, e.y, e.z); d.visible = true; d.age = 0;
+        d.v.set(e.vx + (Math.random() - 0.5) * 4, 3 + Math.random() * 3, e.vz + (Math.random() - 0.5) * 4); d.w.set(Math.random() * 12 - 6, Math.random() * 12 - 6, Math.random() * 12 - 6);
       } else if (e.type === 'hit') {
         for (let i = 0; i < 7; i++) sparks.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.5) * 4, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 4, life: 0.22, size: e.kick ? 0.11 : 0.08, r: 6, g: 5.4, b: 4, a: 1, grav: 6 });
         shake = Math.min(1, shake + 0.25);
@@ -215,6 +228,14 @@ export async function createGfx(canvas, sim) {
       if (c.damage >= 1 && !c.blown) sparks.emit({ x: c.x + (Math.random() - 0.5) * 1.6, y: c.y + c.T.hy, z: c.z + (Math.random() - 0.5) * 1.6, vx: 0, vy: 2 + Math.random() * 2.5, vz: 0, life: 0.45, size: 0.55, grow: -0.6, r: 13, g: 4.6, b: 0.9, a: 0.8 });   // on fire: about to blow
       if (c.damage > 0.5 && Math.random() < dt * 30 * c.damage) { const dark = c.damage >= 1 ? 0.06 : 0.4;
         smoke.emit({ x: c.x + s * c.T.hz * 0.6, y: c.y + c.T.hy, z: c.z + k * c.T.hz * 0.6, vx: c.vx * 0.5 + Math.random() - 0.5, vy: 1.6 + Math.random(), vz: c.vz * 0.5 + Math.random() - 0.5, life: 2.2, size: 0.4, grow: 1.1, r: dark, g: dark, b: dark, a: 0.45, drag: 0.4 }); }
+    }
+    for (const d of debris) {
+      if (!d.visible) continue;
+      d.age += dt; d.v.y -= 9.81 * dt; d.position.addScaledVector(d.v, dt);
+      d.rotation.x += d.w.x * dt; d.rotation.y += d.w.y * dt; d.rotation.z += d.w.z * dt;
+      const floor = groundH(d.position.x, d.position.z) + 0.06;
+      if (d.position.y < floor) { d.position.y = floor; d.v.set(d.v.x * 0.6, -d.v.y * 0.3, d.v.z * 0.6); d.w.multiplyScalar(0.5); }
+      if (d.age > 25) d.visible = false;
     }
     sparks.update(dt); smoke.update(dt);
   }
