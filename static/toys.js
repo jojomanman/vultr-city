@@ -11,7 +11,7 @@ const RAMPS = [
   { x: -24, z: 17, h: -Math.PI / 2, len: 6, w: 3, a: 14 },
   { x: 55, z: -52.6, h: -Math.PI / 2, len: 7, w: 2.6, a: 15 },
   { x: 4.6, z: 2, h: 0, len: 7, w: 2.6, a: 15 },
-  { x: -30, z: 52.6, h: Math.PI / 2, len: 8, w: 2.8, a: 20 },
+  { x: -42, z: 52.6, h: Math.PI / 2, len: 8, w: 2.8, a: 20 },   // its lip 4 m short of the parked truck
   { x: -79.4, z: -20, h: 0, len: 7, w: 2.6, a: 15 },
 ];
 const PADS = [{ x: -42, z: 0, r: 1.6 }, { x: 30, z: -22, r: 1.6 }, { x: 79.4, z: -30, r: 2.4 }, { x: -79.4, z: 40, r: 1.8 }];   // launch pads: people and cars alike

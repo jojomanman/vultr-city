@@ -86,12 +86,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('the next one lands on the same spot and throws the person standing there', booms.length === 2 && mark.rag && mark.hp < 60, `hp ${mark.hp.toFixed(0)}`);
   const b = sim.barrels[0], car = sim.cars[0], n0 = booms.length;
   car.body.setTranslation({ x: b.x + 1, y: car.y, z: b.z - 3 }, true);
-  P.body.setTranslation({ x: b.x, y: 0.2, z: b.z - 13 }, true); sim.step(); P.aim = 0; pad.shoot = true;   // from across the road until(sim, 3, () => (watch(), booms.length > n0)); pad.shoot = false;
+  P.body.setTranslation({ x: b.x, y: 0.2, z: b.z - 13 }, true); sim.step(); P.aim = 0; pad.shoot = true;   // from across the road
+  until(sim, 3, () => (watch(), booms.length > n0)); pad.shoot = false;
   run(sim, 1, watch);
   check('a shot barrel explodes and sets off the two beside it', booms.length - n0 === 3 && sim.barrels.slice(0, 3).every(o => o.gone), `${booms.length - n0} booms`);
   check('the car next to them is wrecked and on fire', car.damage >= 1 && !car.blown && sim.describe().cars.some(o => o.id === car.id && o.state === 'on fire'));
   run(sim, 4.5, watch);
-  check('a burning car explodes', car.blown && booms.length - n0 === 4);
+  check('a burning car explodes', car.blown && booms.slice(n0).filter(e => Math.hypot(e.x - b.x, e.z - b.z) < 30).length === 4);   // only its own blast: the grenades above set a car alight too
 }
 { // the compact state the AI is shown, and a character that is knocked out
   const sim = await createSim(RAPIER), P = sim.player;
@@ -213,7 +214,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
     sim2.order(a.id, 'fight', b.id); let fights = 0;
     run(sim2, 12, () => { if (a.foe === b && b.foe === a) fights++; });
     check('a street fight between two people: they trade blows', fights > 60 && a.hp + b.hp < hp0 && brawls > 0, `${(hp0 - a.hp - b.hp).toFixed(0)} hp lost, ${(fights / 60).toFixed(1)} s fighting; ${brawls} fights started on their own in 90 s`);
-    check('crowd table + orders for an NPC brain', line.length === 30 && sim2.order(id, 'flee', 'you') && sim2.peds.find(p => p.id === id).state === 'flee' && !sim2.order(id, 'dance') && !sim2.order('nobody', 'walk'), line[0]);
+    check('crowd table + orders for an NPC brain', line.length === sim2.peds.filter(p => p.state !== 'driving' && !p.cop).length && line.length >= 30 && sim2.order(id, 'flee', 'you') && sim2.peds.find(p => p.id === id).state === 'flee' && !sim2.order(id, 'dance') && !sim2.order('nobody', 'walk'), line[0]);
   }
 }
 {
@@ -265,7 +266,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   c.body.setTranslation({ x: sqx(-82), y: c.y, z: sqz(-40) }, true); pad.throttle = 1; run(sim, 3.5); pad.throttle = 0;
   const v0 = c.speed; let bail = null; tap(); for (const e of sim.events) if (e.type === 'bail') bail = e; run(sim, 0.5);
   check('bail out at speed: out, tumbling, car rolls on', v0 > 10 && !P.car && !c.driver && !!P.rag && bail && c.speed > 5, `v ${v0.toFixed(1)} -> car ${c.speed.toFixed(1)} m/s, rag ${!!P.rag}`);
-  c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: 0.38, z: 0, w: 0.925 }, true); c.body.setLinvel({ x: 9, y: 0, z: 22 }, true); c.damage = 0; c.fire = null;
+  c.body.setTranslation({ x: sqx(40), y: c.y, z: sqz(-46) }, true); c.body.setRotation({ x: 0, y: 0.38, z: 0, w: 0.925 }, true); c.body.setLinvel({ x: 9, y: 0, z: 22 }, true); c.damage = 0; c.fire = null;
   let part = 0, spin = 0; run(sim, 1.5, () => { for (const e of sim.events) if (e.type === 'part') part++; spin = Math.max(spin, Math.abs(c.body.angvel().y)); });
   check('a hard glancing crash spins the car and tears a part off', part > 0 && spin > 1, `parts ${part}, spin ${spin.toFixed(2)} rad/s`);
 }
@@ -303,7 +304,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   let slow = false, top = 0; pad.throttle = 1; run(sim, 5, () => { slow ||= !!P.stunt?.slow; top = Math.max(top, rc.y); }); pad.throttle = 0;
   check('ramp jump scores a stunt and asks for slow motion', sim.stats.stunts >= 1 && P.score > 0 && slow, `stunts ${sim.stats.stunts}, score ${P.score}, top ${top.toFixed(1)} m, slow ${slow}`);
   for (const o of sim.cars) if (o !== rc) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);   // an empty West Ave
-  rc.body.setTranslation({ x: -84 - 1.9, y: 0.6, z: 30 }, true); rc.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); rc.body.setLinvel({ x: 0, y: 0, z: 0 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  rc.body.setTranslation({ x: sqx(-84) - 1.9, y: 0.6, z: sqz(30) }, true); rc.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); rc.body.setLinvel({ x: 0, y: 0, z: 0 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   Object.assign(rc, { fresh: true, damage: 0 }); run(sim, 1.5);   // a teleport is no crash: the ramp landing's dents go too
   const y0 = rc.y; top = 0; tap('punch'); run(sim, 1.5, () => { top = Math.max(top, rc.y); });
   check('punch in the rocket car hops it', top - y0 > 2.5, `+${(top - y0).toFixed(1)} m`);

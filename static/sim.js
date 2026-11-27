@@ -956,7 +956,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     Object.assign(c, { path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 } });
   });
   /* The toys: two bikes by the hotel side street where players walk out, a speedboat beside the pier, a helicopter on the plaza. */
-  for (const [type, x, z, h, color] of [['bike', ...sq(-90.2, 17), 0, 'red'], ['bike', ...sq(-77.8, 20), Math.PI, 'black'], ['boat', PIER.x1 + 2.6, RAIL_Z + 30, 0, 'white'], ['heli', ...sq(28, 24), 0, 'blue']])
+  for (const [type, x, z, h, color] of [['bike', ...sq(-90.2, 34), 0, 'red'], ['bike', ...sq(-77.8, 20), Math.PI, 'black'], ['boat', PIER.x1 + 2.6, RAIL_Z + 30, 0, 'white'], ['heli', ...sq(28, 24), 0, 'blue']])
     makeCar(type, x, z, h, color).home = [x, z, h];
   makeCar('sport', ...sq(-79.4, 46), Math.PI, 'orange').toy = 'rocket';   // parked by the spawn: fire boosts it, punch hops it (toys.js)
   const toys = createToys(sim, R, { world, rnd, DT, explode, knock, blocked, groundH, sq, local, say, hyp, everyone, provoke, GUNS, BLAST,

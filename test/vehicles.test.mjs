@@ -71,7 +71,7 @@ const stand = (sim, x, z, y = 0.3) => { sim.player.body.setTranslation({ x, y, z
   check('no getting out in the air', P.state === 'driving');
   const x0 = c.x, z0 = c.z; pad.throttle = 1; run(sim, 3); pad.throttle = 0;
   check('flies forward', Math.hypot(c.x - x0, c.z - z0) > 40, `${f1(Math.hypot(c.x - x0, c.z - z0))} m in 3 s`);
-  c.body.setTranslation({ x: x0, y: c.y, z: z0 }, true);   // that flight ends over the sea: back above the pad to land
+  c.body.setTranslation({ x: x0, y: c.y, z: z0 }, true); c.body.setLinvel({ x: 0, y: 0, z: 0 }, true); c.fresh = true;   // that flight ends over the sea: back above the pad to land (a teleport is no crash)
   pad.run = true; run(sim, 12, () => c.alt > 0.2); pad.run = false; run(sim, 2);
   check('lands when it sinks', c.alt < 0.3 && Math.hypot(c.vx, c.vz) < 1, `alt ${f1(c.alt)}`);
   tap(sim); run(sim, 0.5);

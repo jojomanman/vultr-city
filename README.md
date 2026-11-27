@@ -193,7 +193,6 @@ Run: `.venv/bin/python app.py` (127.0.0.1:8620, `CITY_HOST`/`CITY_PORT`). Live o
 https://70-34-215-60.sslip.io/city/ (deploy the committed HEAD with `/opt/agent/projects/demos/deploy.sh city`).
 Install or redeploy on a fresh VM, as root from this directory: `VULTR_INFERENCE_KEY=... sh install.sh`
 (again without the key = update the code and restart).
-<<<<<<< HEAD
 Vehicles besides cars (`static/vehicles.js` draws them; `kind` in `CAR_TYPES` picks the physics): two motorbikes by the
 hotel side street (same raycast vehicle, tyres as paired rays; leans into turns on screen; get-on = sit down onto the
 seat 0.65 s, get-off = 0.45 s, thrown over the bars in a crash above ~16 km/h of sudden speed change), a speedboat beside
@@ -202,10 +201,8 @@ wake V; you get off only beside the pier), a helicopter on the plaza (rotor spin
 climb, Shift drop, nothing = slow sink so letting go lands it; out only on the ground; rotor wash decal and push on
 loose debris and barrels). All are players' vehicles in multiplayer (per-player pad, same `sim.cars` rows in the
 snapshot) and the AI uses them through the same car pad (`sim.sense` adds `alt` in the helicopter).
-Tests: `node test/sim.test.mjs`, `node test/vehicles.test.mjs` and `.venv/bin/python test/app_test.py`. Browser: `scenes/vehicles.js` (with `?human=1`).
-=======
-Tests: `node test/sim.test.mjs`, `node test/police.test.mjs` and `.venv/bin/python test/app_test.py`.
->>>>>>> p-wanted
+Tests: `node test/sim.test.mjs`, `node test/ego.test.mjs`, `node test/vehicles.test.mjs`, `node test/police.test.mjs` and
+`.venv/bin/python test/app_test.py`. Browser: `scenes/vehicles.js` (with `?human=1`).
 Browser runs need a GPU, so they happen on crib-pc (copy `test/shoot.js` and `test/scenes/` to `C:\ai\city`):
 `node shoot.js <url> out\<name> 1920x1080 scenes\play.js [video]`; `play.js` = the model plays 80 s, `look.js` = fixed
 stills, `first.js` = smoke run, `boom.js` = a human on the keys blows up a car and the fuel barrels (run it with
