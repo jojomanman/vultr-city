@@ -467,6 +467,9 @@ export async function createSim(R, { seed = 7 } = {}) {
     trackStuck(c, plan.speed);
     const s = sensors(c, f, true);
     if (direct && s.ahead && s.ahead.kind !== 'wall' && s.ahead.dist < 25) s.ahead = null;   // ramming: the thing ahead is the point
+    // held up behind something that will not move (a wreck, a jam): no queueing here, shove through for a few seconds
+    if (s.ahead && s.ahead.kind !== 'wall' && s.ahead.speed < 1 && c.stuck > 0.6) P.shove = 4;
+    if ((P.shove = (P.shove || 0) - DT) > 0 && s.ahead && s.ahead.kind !== 'wall') s.ahead = null;
     sim.drive = { s, plan };
     applyControls(c, sim.ext || control0(s, plan, c.mem));
     return f.left;

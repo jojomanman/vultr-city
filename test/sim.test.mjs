@@ -61,6 +61,10 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const tSwap = until(sim, 120, () => sim.act.status !== 'running');
   check('enter_vehicle from a car drives up to the other car and swaps', sim.act.status === 'done' && P.car === other && P.state === 'driving', `${far.toFixed(0)} m away, ${tSwap.toFixed(1)} s ${sim.act.why}`);
   sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
+  run(sim, 2);
+  // a wreck dropped on the route 9 m ahead: the player must shove past it, not queue behind it
+  const wreck = sim.cars.find(c => !c.driver && c !== P.car), h = P.car.h;
+  wreck.body.setTranslation({ x: P.car.x + Math.sin(h) * 9, y: 0.6, z: P.car.z + Math.cos(h) * 9 }, true); wreck.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
   const cash0 = sim.cash, tDrive = until(sim, 120, () => sim.act.status !== 'running');
   check('drive_to chop_shop sells the car', sim.act.status === 'done' && sim.cash > cash0 && !P.car, `${tDrive.toFixed(1)} s, crashes ${sim.stats.crashes}, cash ${sim.cash}, ${sim.act.why}`);
   const foe = sim.peds.filter(p => p.state === 'walk').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
