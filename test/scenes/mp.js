@@ -7,7 +7,7 @@ module.exports = async (page, { shot, wait, log }) => {
   await other.goto(page.url(), { waitUntil: 'load' });
   for (let i = 0; i < 90 && !(await other.evaluate(() => !!window.CITY)); i++) await other.waitForTimeout(500);
   await wait(2);
-  const who = p => p.evaluate(() => { const { sim, net } = CITY, P = sim.player; return { online: !!net.sim, id: P.id, slot: P.slot, mode: sim.mode, fps: CITY.fps, offset_s: +net.off.toFixed(3), players: sim.players.map(q => [q.slot, q.name, +q.x.toFixed(1), +q.z.toFixed(1)]) }; });
+  const who = p => p.evaluate(() => { const { sim, net } = CITY, P = sim.player; return { online: !!net.sim, id: P.id, slot: P.slot, mode: sim.mode, fps: CITY.fps, offset_s: +net.off.toFixed(3), people: sim.peds.reduce((n, q) => ({ ...n, [q.state]: (n[q.state] || 0) + 1 }), {}), players: sim.players.map(q => [q.slot, q.name, +q.x.toFixed(1), +q.z.toFixed(1)]) }; });
   const a = await who(page), b = await who(other);
   log({ a, b });
   if (!a.online || !b.online || a.players.length < 2 || b.players.length < 2) throw new Error('the two tabs are not in one city');
