@@ -34,6 +34,7 @@ PLAN_SYSTEM = WORLD + """
 Level 1 is your long-term goal (lives about a minute) with the motive behind it. Level 2 is 3 to 5 ordered steps toward it, each at most 8 words, concrete outcomes (steal car3, sell it at the chop_shop, rob ped2, blow up barrel1).
 Reply with ONLY one JSON object, no prose:
 {"goal": "long-term goal, max 12 words", "motive": "villain motive, max 8 words", "steps": ["step 1", "step 2", ...]}
+Prefer targets that are near and keep still (people sitting, queuing, chatting or standing, parked cars): someone walking or jogging keeps the gap and is hard to reach.
 When "failed" is given, that step did not work for the reason stated: plan around it. When "event" is given, something big happened: reconsider the goal. Vary what you do; do not repeat one loop forever."""
 
 DECIDE_SYSTEM = WORLD + """
@@ -46,67 +47,74 @@ verdict is about the active step: "doing" while it is under way, "done" when it 
 CONTROL_SYSTEM = {False: """You hold the gamepad of a game character on foot. For each state line answer exactly six characters: five digits for the analog controls MOVE STRAFE TURN PITCH POWER, then the action letter. Nothing else.
 MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 6 too little to move, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
 Letters: n none, f fire, p punch, k kick, e enter car, g grenade, s swap weapon, j jump.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. A route behind you: whatever the plan wants, stand (MOVE 5) and turn round first (TURN 1 when turn_needed_deg is below -100, 9 when above 100), walk once it is in front; hard left or right: walk (MOVE 7) while you turn. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters.""",
+The line: "free" open metres ahead, left, right; "rays R:" eight distances in m to the nearest solid thing (building, tree, lamp post, fence, hydrant, car; bench and crate too in a car), ahead first, then clockwise every 45 deg: ahead, ahead-right, right, behind-right, behind, behind-left, left, ahead-left, none further than R. "v" speed m/s over the ground; "turning" your turn rate now; "blocked_ahead <thing>": you push forward and do not move, that thing is in front: do not push on, step to the side whose rays are longer (STRAFE 1 left, 9 right) until the ray ahead opens, then walk. "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. A route behind you: whatever the plan wants, stand (MOVE 5) and turn round first (TURN 1 when turn_needed_deg is below -100, 9 when above 100), walk once it is in front; hard left or right: walk (MOVE 7) while you turn. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters.""",
                   True: """You hold the gamepad of a car. For each state line answer exactly six characters: five digits for the analog controls THROTTLE BRAKE STEER HANDBRAKE POWER, then the action letter. Nothing else.
 THROTTLE 1-9: 5 coast, 9 full, 1 full reverse. BRAKE 0-9. STEER 1-9: 5 straight, above 5 right, about one step per 12 degrees of the route. HANDBRAKE 0-9. POWER 0-9: 9 with an action, else 0. Letters: n none, x get out.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters."""}
+The line: "free" open metres ahead, left, right; "rays R:" eight distances in m to the nearest solid thing (building, tree, lamp post, fence, hydrant, car; bench and crate too in a car), ahead first, then clockwise every 45 deg: ahead, ahead-right, right, behind-right, behind, behind-left, left, ahead-left, R is what 1.5 s at your speed covers. "v" speed m/s; "turning" your turn rate now; a ray ahead or ahead-left/right shorter than v x 1.5 is a crash coming: brake (BRAKE 9, THROTTLE 5) and steer to the side whose rays are longer. "blocked_ahead <thing>": you press the throttle and do not move: reverse (THROTTLE 1) and steer away from it. "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters."""}
 # Worked examples (test/jev_bench.py shots), sent as earlier turns of the chat: a 4B decision model copies a pattern far better than it follows prose.
 # The fourteen on-foot lines with a route behind or hard to a side and no action in reach are picked by hand from the same policy: the random
 # draw had none and flash walked on in circles. Each plan ending has both sides: flash copies the side of the example whose ending matches.
-SHOTS = {False: [x.split(" > ") for x in """foot, pistol in hand | free 5 6 8 | v 0.0 | turning left 30 | ok | route behind left 166 deg, 1 m, not closing | turn_needed_deg -166 | shoot: clear shot, target behind left 166 deg, el -3 > 55140n
-foot, fists in hand | free 21 10 8 | v 0.0 | turning no | ok | route slightly left 3 deg, 1 m, not closing | turn_needed_deg -3 | get in: door in reach > 55559e
-foot, fists in hand | free 24 4 7 | v 2.3 | turning no | ok | route left 19 deg, 1 m, closing | turn_needed_deg -19 | get in: door in reach > 55559e
-foot, pistol in hand | free 11 6 5 | v 2.3 | turning right 30 | ok | route ahead, 6 m, closing | turn_needed_deg 0 | go there > 95550n
-foot, fists in hand | free 14 10 1 | v 2.3 | turning left 30 | ok | route slightly right 3 deg, 41 m, closing | turn_needed_deg 3 | go there > 95650n
-foot, fists in hand | free 20 12 6 | v 2.3 | turning no | ok | route right 19 deg, 22 m, closing | turn_needed_deg 19 | get in: door not in reach > 95750n
-foot, pistol in hand | free 23 6 5 | v 0.0 | turning no | ok | route slightly right 7 deg, 1 m, not closing | turn_needed_deg 7 | get in: door in reach > 55559e
-foot, fists in hand | free 1 8 11 | v 0.1 | turning no | STUCK 4 s | route behind right 127 deg, 2 m, not closing | turn_needed_deg 127 | shoot: no gun in hand > 55559s
-foot, pistol in hand | free 13 3 1 | v 2.3 | turning left 30 | ok | route slightly left 3 deg, 1 m, closing | turn_needed_deg -3 | shoot: clear shot, target slightly left 3 deg, el -6 > 55430n
-foot, rifle in hand | free 14 3 2 | v 2.3 | turning right 30 | ok | route right 22 deg, 5 m, closing | turn_needed_deg 22 | go there > 95750n
-foot, fists in hand | free 0 5 6 | v 0.1 | turning no | STUCK 2 s | route right 22 deg, 2 m, not closing | turn_needed_deg 22 | hit: not in reach > 39750n
-foot, pistol in hand | free 19 5 6 | v 5.2 | turning left 30 | ok | route ahead, 1 m, closing | turn_needed_deg 0 | shoot: clear shot, target ahead, el -6 > 55530n
-foot, rifle in hand | free 1 6 6 | v 0.1 | turning no | STUCK 4 s | route slightly right 4 deg, 1 m, not closing | turn_needed_deg 4 | grenade: not in range > 39650n
-foot, pistol in hand | free 21 9 11 | v 2.3 | turning left 30 | ok | route ahead, 16 m, closing | turn_needed_deg 0 | get in: door not in reach > 95550n
-foot, rifle in hand | free 3 3 2 | v 2.3 | turning left 30 | ok | route slightly left 4 deg, 1 m, closing | turn_needed_deg -4 | shoot: clear shot, target slightly left 4 deg, el 0 > 55450n
-foot, pistol in hand | free 1 1 6 | v 0.1 | turning right 30 | STUCK 2 s | route ahead, 1 m, not closing | turn_needed_deg 0 | arrived, stand > 55550n
-foot, rifle in hand | free 11 6 3 | v 2.3 | turning left 30 | ok | route slightly right 7 deg, 2 m, closing | turn_needed_deg 7 | arrived, stand > 55550n
-foot, pistol in hand | free 21 2 6 | v 5.2 | turning no | ok | route behind right 125 deg, 1 m, closing | turn_needed_deg 125 | hit: in reach > 55958k
-foot, rifle in hand | free 11 8 12 | v 2.3 | turning no | ok | route left 14 deg, 1 m, closing | turn_needed_deg -14 | shoot: no clear shot > 85350n
-foot, rifle in hand | free 17 5 3 | v 2.3 | turning left 30 | ok | route ahead, 5 m, closing | turn_needed_deg 0 | shoot: clear shot, target ahead, el 0 > 55559f
-foot, fists in hand | free 17 1 4 | v 2.3 | turning no | ok | route behind left 111 deg, 2 m, closing | turn_needed_deg -111 | shoot: no gun in hand > 55559s
-foot, pistol in hand | free 11 9 12 | v 2.3 | turning left 30 | ok | route ahead, 1 m, closing | turn_needed_deg 0 | get in: door in reach > 55559e
-foot, pistol in hand | free 16 11 2 | v 5.2 | turning right 30 | ok | route ahead, 2 m, closing | turn_needed_deg 0 | arrived, stand > 55550n
-foot, rifle in hand | free 0 5 8 | v 0.1 | turning no | STUCK 2 s | route behind right 152 deg, 36 m, not closing | turn_needed_deg 152 | hit: not in reach > 39950n
-foot, fists in hand | free 18 6 7 | v 2.3 | turning no | ok | route behind left 179 deg, 24 m, not closing | turn_needed_deg -179 | go there > 55150n
-foot, pistol in hand | free 12 9 4 | v 0.0 | turning no | ok | route behind right 158 deg, 40 m, not closing | turn_needed_deg 158 | go there > 55950n
-foot, fists in hand | free 22 5 8 | v 5.2 | turning left 30 | ok | route behind left 132 deg, 9 m, not closing | turn_needed_deg -132 | get in: door not in reach > 55150n
-foot, rifle in hand | free 9 7 10 | v 2.3 | turning right 30 | ok | route behind right 104 deg, 61 m, not closing | turn_needed_deg 104 | hit: not in reach > 55950n
-foot, pistol in hand | free 13 5 9 | v 2.3 | turning no | ok | route behind left 118 deg, 47 m, not closing | turn_needed_deg -118 | hit: not in reach > 55150n
-foot, fists in hand | free 20 10 6 | v 0.0 | turning no | ok | route behind right 171 deg, 15 m, not closing | turn_needed_deg 171 | get in: door not in reach > 55950n
-foot, rifle in hand | free 21 4 7 | v 2.3 | turning no | ok | route behind right 149 deg, 64 m, not closing | turn_needed_deg 149 | grenade: not in range > 55950n
-foot, pistol in hand | free 10 8 8 | v 0.0 | turning no | ok | route behind left 162 deg, 38 m, not closing | turn_needed_deg -162 | grenade: not in range > 55150n
-foot, pistol in hand | free 6 11 5 | v 2.3 | turning no | ok | route behind right 127 deg, 20 m, not closing | turn_needed_deg 127 | shoot: no clear shot > 55950n
-foot, rifle in hand | free 14 6 9 | v 5.2 | turning no | ok | route behind left 109 deg, 52 m, not closing | turn_needed_deg -109 | shoot: no clear shot > 55150n
-foot, fists in hand | free 15 8 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | turn_needed_deg -78 | go there > 75250n
-foot, pistol in hand | free 7 4 11 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | turn_needed_deg 64 | go there > 75850n
-foot, fists in hand | free 10 6 9 | v 2.3 | turning no | ok | route right 33 deg, 3 m, closing | turn_needed_deg 33 | go there > 85750n
-foot, rifle in hand | free 26 7 6 | v 5.2 | turning no | ok | route left 31 deg, 48 m, closing | turn_needed_deg -31 | go there > 85350n
-foot, rifle in hand | free 19 3 7 | v 5.2 | turning no | ok | route ahead, 36 m, closing | turn_needed_deg 0 | hit: not in reach > 95550n
-foot, pistol in hand | free 14 12 8 | v 0.0 | turning no | ok | route ahead, 52 m, not closing | turn_needed_deg 0 | get in: door not in reach > 95550n""".split("\n")],
-         True: [x.split(" > ") for x in """car | free 7 6 8 | v 4.0 | turning no | ok | route behind left 136 deg, 4 m, closing | turn_needed_deg -136 | get out: still rolling > 59500n
-car | free 0 7 3 | v 0.0 | turning no | STUCK 3 s | route ahead, 14 m, not closing | turn_needed_deg 0 | drive there > 10100n
-car | free 0 3 5 | v 0.0 | turning right 20 | STUCK 3 s | route ahead, 4 m, not closing | turn_needed_deg 0 | drive there > 10100n
-car | free 1 3 3 | v 0.0 | turning right 20 | STUCK 3 s | route hard left 50 deg, 17 m, not closing | turn_needed_deg -50 | drive there > 10900n
-car | free 6 5 6 | v 9.0 | turning right 20 | ok | route ahead, 116 m, closing | turn_needed_deg 0 | drive there > 90500n
-car | free 16 1 9 | v 9.0 | turning left 20 | ok | route slightly left 4 deg, 4 m, closing | turn_needed_deg -4 | arrived, stop > 59500n
-car | free 7 4 8 | v 4.0 | turning right 20 | ok | route ahead, 53 m, closing | turn_needed_deg 0 | drive there > 90500n
-car | free 5 7 2 | v 9.0 | turning no | ok | route ahead, 26 m, closing | turn_needed_deg 0 | get out: still rolling > 59500n
-car | free 1 6 5 | v 0.0 | turning no | STUCK 3 s | route left 22 deg, 4 m, not closing | turn_needed_deg -22 | drive there > 10900n
-car | free 5 4 6 | v 14.0 | turning right 20 | ok | route ahead, 106 m, closing | turn_needed_deg 0 | drive there > 90500n
-car | free 27 3 7 | v 4.0 | turning no | ok | route behind left 134 deg, 4 m, closing | turn_needed_deg -134 | arrived, stop > 59500n
-car | free 20 8 8 | v 4.0 | turning right 20 | ok | route behind left 120 deg, 17 m, closing | turn_needed_deg -120 | drive there > 60100n
-car | free 24 8 6 | v 4.0 | turning no | ok | route ahead, 78 m, closing | turn_needed_deg 0 | drive there > 90500n
-car | free 28 5 6 | v 0.2 | turning right 20 | ok | route right 25 deg, 10 m, not closing | turn_needed_deg 25 | drive there > 80700n""".split("\n")]}
+SHOTS = {False: [x.split(" > ") for x in """foot, pistol in hand | free 5 6 8 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning left 30 | ok | route behind left 166 deg, 1 m, not closing | turn_needed_deg -166 | shoot: clear shot, target behind left 166 deg, el -3 > 55140n
+foot, fists in hand | free 21 10 8 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning no | ok | route slightly left 3 deg, 1 m, not closing | turn_needed_deg -3 | get in: door in reach > 55559e
+foot, fists in hand | free 24 4 7 | rays 5: 5 5 5 5 5 5 4 5 | v 2.3 | turning no | ok | route left 19 deg, 1 m, closing | turn_needed_deg -19 | get in: door in reach > 55559e
+foot, pistol in hand | free 11 6 5 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning right 30 | ok | route ahead, 6 m, closing | turn_needed_deg 0 | go there > 95550n
+foot, fists in hand | free 14 10 1 | rays 5: 5 5 1.0 5 5 5 5 5 | v 2.3 | turning left 30 | ok | route slightly right 3 deg, 41 m, closing | turn_needed_deg 3 | go there > 95650n
+foot, fists in hand | free 20 12 6 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route right 19 deg, 22 m, closing | turn_needed_deg 19 | get in: door not in reach > 95750n
+foot, pistol in hand | free 23 6 5 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning no | ok | route slightly right 7 deg, 1 m, not closing | turn_needed_deg 7 | get in: door in reach > 55559e
+foot, fists in hand | free 1 8 11 | rays 5: 1.0 5 5 5 5 5 5 4 | v 0.1 | turning no | STUCK 4 s | route behind right 127 deg, 2 m, not closing | turn_needed_deg 127 | shoot: no gun in hand > 55559s
+foot, pistol in hand | free 13 3 1 | rays 5: 5 5 1.0 5 5 5 3 5 | v 2.3 | turning left 30 | ok | route slightly left 3 deg, 1 m, closing | turn_needed_deg -3 | shoot: clear shot, target slightly left 3 deg, el -6 > 55430n
+foot, rifle in hand | free 14 3 2 | rays 5: 5 5 2.0 5 5 5 3 5 | v 2.3 | turning right 30 | ok | route right 22 deg, 5 m, closing | turn_needed_deg 22 | go there > 95750n
+foot, fists in hand | free 0 5 6 | rays 5: 0.0 3 5 5 5 5 5 2.5 | v 0.1 | turning no | STUCK 2 s | route right 22 deg, 2 m, not closing | turn_needed_deg 22 | hit: not in reach > 39750n
+foot, pistol in hand | free 19 5 6 | rays 5: 5 5 5 5 5 5 5 5 | v 5.2 | turning left 30 | ok | route ahead, 1 m, closing | turn_needed_deg 0 | shoot: clear shot, target ahead, el -6 > 55530n
+foot, rifle in hand | free 1 6 6 | rays 5: 1.0 4 5 5 5 5 5 4 | v 0.1 | turning no | STUCK 4 s | route slightly right 4 deg, 1 m, not closing | turn_needed_deg 4 | grenade: not in range > 39650n
+foot, pistol in hand | free 21 9 11 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning left 30 | ok | route ahead, 16 m, closing | turn_needed_deg 0 | get in: door not in reach > 95550n
+foot, rifle in hand | free 3 3 2 | rays 5: 3 2.5 2.0 5 5 5 3 3 | v 2.3 | turning left 30 | ok | route slightly left 4 deg, 1 m, closing | turn_needed_deg -4 | shoot: clear shot, target slightly left 4 deg, el 0 > 55450n
+foot, pistol in hand | free 1 1 6 | rays 5: 1.0 4 5 5 5 5 1.0 1.0 | v 0.1 | turning right 30 | STUCK 2 s | route ahead, 1 m, not closing | turn_needed_deg 0 | arrived, stand > 55550n
+foot, rifle in hand | free 11 6 3 | rays 5: 5 5 3 5 5 5 5 5 | v 2.3 | turning left 30 | ok | route slightly right 7 deg, 2 m, closing | turn_needed_deg 7 | arrived, stand > 55550n
+foot, pistol in hand | free 21 2 6 | rays 5: 5 5 5 5 5 5 2.0 5 | v 5.2 | turning no | ok | route behind right 125 deg, 1 m, closing | turn_needed_deg 125 | hit: in reach > 55958k
+foot, rifle in hand | free 11 8 12 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route left 14 deg, 1 m, closing | turn_needed_deg -14 | shoot: no clear shot > 85350n
+foot, rifle in hand | free 17 5 3 | rays 5: 5 5 3 5 5 5 5 5 | v 2.3 | turning left 30 | ok | route ahead, 5 m, closing | turn_needed_deg 0 | shoot: clear shot, target ahead, el 0 > 55559f
+foot, fists in hand | free 17 1 4 | rays 5: 5 5 4 5 5 5 1.0 5 | v 2.3 | turning no | ok | route behind left 111 deg, 2 m, closing | turn_needed_deg -111 | shoot: no gun in hand > 55559s
+foot, pistol in hand | free 11 9 12 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning left 30 | ok | route ahead, 1 m, closing | turn_needed_deg 0 | get in: door in reach > 55559e
+foot, pistol in hand | free 16 11 2 | rays 5: 5 5 2.0 5 5 5 5 5 | v 5.2 | turning right 30 | ok | route ahead, 2 m, closing | turn_needed_deg 0 | arrived, stand > 55550n
+foot, rifle in hand | free 0 5 8 | rays 5: 0.0 4 5 5 5 5 5 2.5 | v 0.1 | turning no | STUCK 2 s | route behind right 152 deg, 36 m, not closing | turn_needed_deg 152 | hit: not in reach > 39950n
+foot, fists in hand | free 18 6 7 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route behind left 179 deg, 24 m, not closing | turn_needed_deg -179 | go there > 55150n
+foot, pistol in hand | free 12 9 4 | rays 5: 5 5 4 5 5 5 5 5 | v 0.0 | turning no | ok | route behind right 158 deg, 40 m, not closing | turn_needed_deg 158 | go there > 55950n
+foot, fists in hand | free 22 5 8 | rays 5: 5 5 5 5 5 5 5 5 | v 5.2 | turning left 30 | ok | route behind left 132 deg, 9 m, not closing | turn_needed_deg -132 | get in: door not in reach > 55150n
+foot, rifle in hand | free 9 7 10 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning right 30 | ok | route behind right 104 deg, 61 m, not closing | turn_needed_deg 104 | hit: not in reach > 55950n
+foot, pistol in hand | free 13 5 9 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route behind left 118 deg, 47 m, not closing | turn_needed_deg -118 | hit: not in reach > 55150n
+foot, fists in hand | free 20 10 6 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning no | ok | route behind right 171 deg, 15 m, not closing | turn_needed_deg 171 | get in: door not in reach > 55950n
+foot, rifle in hand | free 21 4 7 | rays 5: 5 5 5 5 5 5 4 5 | v 2.3 | turning no | ok | route behind right 149 deg, 64 m, not closing | turn_needed_deg 149 | grenade: not in range > 55950n
+foot, pistol in hand | free 10 8 8 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning no | ok | route behind left 162 deg, 38 m, not closing | turn_needed_deg -162 | grenade: not in range > 55150n
+foot, pistol in hand | free 6 11 5 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route behind right 127 deg, 20 m, not closing | turn_needed_deg 127 | shoot: no clear shot > 55950n
+foot, rifle in hand | free 14 6 9 | rays 5: 5 5 5 5 5 5 5 5 | v 5.2 | turning no | ok | route behind left 109 deg, 52 m, not closing | turn_needed_deg -109 | shoot: no clear shot > 55150n
+foot, fists in hand | free 15 8 5 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | turn_needed_deg -78 | go there > 75250n
+foot, pistol in hand | free 7 4 11 | rays 5: 5 5 5 5 5 5 4 5 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | turn_needed_deg 64 | go there > 75850n
+foot, fists in hand | free 10 6 9 | rays 5: 5 5 5 5 5 5 5 5 | v 2.3 | turning no | ok | route right 33 deg, 3 m, closing | turn_needed_deg 33 | go there > 85750n
+foot, rifle in hand | free 26 7 6 | rays 5: 5 5 5 5 5 5 5 5 | v 5.2 | turning no | ok | route left 31 deg, 48 m, closing | turn_needed_deg -31 | go there > 85350n
+foot, rifle in hand | free 19 3 7 | rays 5: 5 5 5 5 5 5 3 5 | v 5.2 | turning no | ok | route ahead, 36 m, closing | turn_needed_deg 0 | hit: not in reach > 95550n
+foot, pistol in hand | free 14 12 8 | rays 5: 5 5 5 5 5 5 5 5 | v 0.0 | turning no | ok | route ahead, 52 m, not closing | turn_needed_deg 0 | get in: door not in reach > 95550n
+foot, fists in hand | free 0 9 2 | rays 5: 0.1 0.3 2.0 5 5 5 5 4 | v 0.0 | turning no | blocked_ahead tree | ok | route ahead, 12 m, not closing | turn_needed_deg 0 | go there > 51550n
+foot, pistol in hand | free 0 1 8 | rays 5: 0.0 3.0 5 5 5 1.5 0.6 0.4 | v 0.1 | turning no | blocked_ahead building | STUCK 2 s | route slightly right 8 deg, 20 m, not closing | turn_needed_deg 8 | go there > 59650n
+foot, fists in hand | free 1 6 7 | rays 5: 0.8 5 5 5 5 5 5 4 | v 2.3 | turning no | ok | route ahead, 9 m, closing | turn_needed_deg 0 | go there > 77550n
+foot, fists in hand | free 0 4 9 | rays 5: 0.1 2.5 5 5 5 5 4 0.6 | v 0.0 | turning no | blocked_ahead lamp post | ok | route slightly left 5 deg, 7 m, not closing | turn_needed_deg -5 | hit: not in reach > 59550n""".split("\n")],
+         True: [x.split(" > ") for x in """car | free 7 6 8 | rays 6: 6 6 6 6 6 6 6 6 | v 4.0 | turning no | ok | route behind left 136 deg, 4 m, closing | turn_needed_deg -136 | get out: still rolling > 59500n
+car | free 0 7 3 | rays 5: 0.0 1.5 3 5 5 5 5 4 | v 0.0 | turning no | STUCK 3 s | route ahead, 14 m, not closing | turn_needed_deg 0 | drive there > 10100n
+car | free 0 3 5 | rays 5: 0.0 2.5 5 5 5 5 3 1.5 | v 0.0 | turning right 20 | STUCK 3 s | route ahead, 4 m, not closing | turn_needed_deg 0 | drive there > 10100n
+car | free 1 3 3 | rays 5: 1.0 2.0 3 5 5 5 3 2.0 | v 0.0 | turning right 20 | STUCK 3 s | route hard left 50 deg, 17 m, not closing | turn_needed_deg -50 | drive there > 10900n
+car | free 6 5 6 | rays 14: 6 6 6 14 14 14 5 6 | v 9.0 | turning right 20 | ok | route ahead, 116 m, closing | turn_needed_deg 0 | drive there > 90500n
+car | free 16 1 9 | rays 14: 14 12 9 14 14 14 1.0 8 | v 9.0 | turning left 20 | ok | route slightly left 4 deg, 4 m, closing | turn_needed_deg -4 | arrived, stop > 59500n
+car | free 7 4 8 | rays 6: 6 6 6 6 6 6 4 6 | v 4.0 | turning right 20 | ok | route ahead, 53 m, closing | turn_needed_deg 0 | drive there > 90500n
+car | free 5 7 2 | rays 14: 5 4 2.0 14 14 14 7 6 | v 9.0 | turning no | ok | route ahead, 26 m, closing | turn_needed_deg 0 | get out: still rolling > 59500n
+car | free 1 6 5 | rays 5: 1.0 3 5 5 5 5 5 4 | v 0.0 | turning no | STUCK 3 s | route left 22 deg, 4 m, not closing | turn_needed_deg -22 | drive there > 10900n
+car | free 5 4 6 | rays 21: 5 6 6 21 21 21 4 4 | v 14.0 | turning right 20 | ok | route ahead, 106 m, closing | turn_needed_deg 0 | drive there > 90500n
+car | free 27 3 7 | rays 6: 6 6 6 6 6 6 3 6 | v 4.0 | turning no | ok | route behind left 134 deg, 4 m, closing | turn_needed_deg -134 | arrived, stop > 59500n
+car | free 20 8 8 | rays 6: 6 6 6 6 6 6 6 6 | v 4.0 | turning right 20 | ok | route behind left 120 deg, 17 m, closing | turn_needed_deg -120 | drive there > 60100n
+car | free 24 8 6 | rays 6: 6 6 6 6 6 6 6 6 | v 4.0 | turning no | ok | route ahead, 78 m, closing | turn_needed_deg 0 | drive there > 90500n
+car | free 28 5 6 | rays 5: 5 5 5 5 5 5 5 5 | v 0.2 | turning right 20 | ok | route right 25 deg, 10 m, not closing | turn_needed_deg 25 | drive there > 80700n
+car | free 9 4 8 | rays 21: 9 21 8 21 21 21 4 6 | v 14.0 | turning no | ok | route ahead, 60 m, closing | turn_needed_deg 0 | drive there > 59700n
+car | free 0 3 9 | rays 5: 0.2 0.5 5 5 5 5 3.0 0.4 | v 0.1 | turning no | blocked_ahead building | ok | route right 30 deg, 15 m, not closing | turn_needed_deg 30 | drive there > 10100n
+car | free 6 12 2 | rays 14: 6 3.0 2.0 14 14 14 12 14 | v 9.0 | turning no | ok | route ahead, 40 m, closing | turn_needed_deg 0 | drive there > 54300n""".split("\n")]}
 USES = {False: {"n": "none", "f": "fire", "p": "punch", "k": "kick", "e": "enter", "g": "throw", "s": "swap", "j": "jump"}, True: {"n": "none", "x": "exit"}}
 # GBNF for llama-server: the reply can only be the six characters, so an answer costs six tokens.
 GRAMMAR = {False: 'root ::= [1-9] [1-9] [1-9] [1-9] [0-9] [nfpkegsj]', True: 'root ::= [1-9] [0-9] [1-9] [0-9] [0-9] [nx]'}
@@ -153,13 +161,20 @@ def options(line, driving):
         return ""
     b, d, v, want = int(f["turn_needed_deg"]), int(d.group(1)), float(f.get("v", 0)), line.rsplit(" | ", 1)[-1]
     left, right = (int(x) for x in re.search(r"free \d+ (\d+) (\d+)", line).groups())
+    rays = re.search(r"rays \d+:((?: [\d.]+){8})", line)
+    if rays:   # the diagonals ahead say which side a step round a trunk or a corner gets past it
+        r = [float(x) for x in rays.group(1).split()]
+        left, right = r[7] + r[6], r[1] + r[2]
+    blocked = "blocked_ahead" in line
     k = lambda deg: 5 + (1 if deg > 0 else -1) * (0 if abs(deg) < 3 else 1 if abs(deg) < 10 else 2 if abs(deg) < 40 else 3 if abs(deg) < 90 else 4)
     if driving:
         steer = 5 + max(-4, min(4, round(b / 12)))
-        codes = [f"90{steer}00n", f"60{steer}00n"] + ([f"10{10 - steer}00n"] if "STUCK" in line else []) + (["59500n"] if re.search("arrived|get out", want) else [])
+        codes = [f"90{steer}00n", f"60{steer}00n"] + ([f"10{10 - steer}00n"] if "STUCK" in line or blocked else []) + ([f"59{7 if right > left else 3}00n"] if rays and min(r[0], r[1], r[7]) < v * 1.5 else []) + (["59500n"] if re.search("arrived|get out", want) else [])
     else:
-        codes = [f"95{k(b)}50n", f"75{k(b)}50n", f"55{1 if b < 0 else 9}50n"] + ([f"3{1 if left > right else 9}{k(b)}50n"] if "STUCK" in line else []) + (["55550n"] if "arrived" in want else [])
-    out = [f"{c} off {abs(off)} deg, {abs(near)} m {'nearer' if near >= 0 else 'farther'}" for c in dict.fromkeys(codes) for off, near in [_ahead(c, driving, b, d, v)]]
+        codes = [f"95{k(b)}50n", f"75{k(b)}50n", f"55{1 if b < 0 else 9}50n"] + ([f"3{1 if left > right else 9}{k(b)}50n"] if "STUCK" in line else []) + ([f"5{1 if left > right else 9}550n"] if blocked else []) + (["55550n"] if "arrived" in want else [])
+    wall = re.search(r"blocked_ahead ([a-z ]+?) \|", line)   # the rates know no walls: forward into one goes nowhere
+    out = [f"{c} blocked by the {wall.group(1)}" if wall and int(c[0]) > 5 else f"{c} off {abs(off)} deg, {abs(near)} m {'nearer' if near >= 0 else 'farther'}"
+           for c in dict.fromkeys(codes) for off, near in [_ahead(c, driving, b, d, v)]]
     act = ACTS.get(next((w for w in ACTS if w in want), None), "")
     return "options: " + "; ".join(out + ([f"{act.format(t=k(b), hit='p' if abs(b) < 20 else 'k')} {want.split(':')[0]}"] if act else []))
 

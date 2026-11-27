@@ -3,11 +3,14 @@
    The models see one instant each, so this module keeps the memory for them: the last 10 s of the character's own path,
    how much nearer the target got, and a STUCK / LOOP flag (pushing without getting nearer / walking back and forth).
    Everything is in the character's own frame (heading up, metres right and ahead), because that is the frame the pad is
-   read in. The route is the street graph from here to the target, cut short as soon as the way ahead is clear; it is
-   shown as numbered waypoints, never pressed for the AI: the controller still works the five bars itself. */
+   read in. The route is the street graph from here to the target, cut short as soon as the way ahead is clear, with an A*
+   detour round whatever stands in the first leg (a tree, a lamp post, a parked car); it is shown as numbered waypoints,
+   never pressed for the AI: the controller still works the five bars itself. Every solid thing the physics has is one
+   list (`solids`), so the map, the eight rays and the detour can never disagree about where a wall is. */
 import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 
-const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5;
+const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5, LOOK_S = 1.5, CAR_VIEW_R = 30, DETOUR_M = 30;
+const RAYS = ['ahead', 'ahead-right', 'right', 'behind-right', 'behind', 'behind-left', 'left', 'ahead-left'];
 const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
 
@@ -23,14 +26,113 @@ function onStreet(x, z) {
   return best;
 }
 
+/* Distance along the unit direction (dx, dz) from (x, z) to the solid s grown by pad: 0 from inside, Infinity if it misses.
+   Boxes are oriented like the colliders (local x = cos h, -sin h); hydrants are discs. */
+function hit(s, x, z, dx, dz, pad = 0) {
+  const ox = x - s.x, oz = z - s.z;
+  if (s.r) { const b = ox * dx + oz * dz, c = ox * ox + oz * oz - (s.r + pad) ** 2; if (c <= 0) return 0; const D = b * b - c; return D < 0 || b > 0 ? Infinity : -b - Math.sqrt(D); }
+  const c = Math.cos(s.h), sn = Math.sin(s.h), p = [ox * c - oz * sn, ox * sn + oz * c], d = [dx * c - dz * sn, dx * sn + dz * c], w = [s.hx + pad, s.hz + pad];
+  let t0 = 0, t1 = Infinity;
+  for (let i = 0; i < 2; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (Math.abs(p[i]) > w[i]) return Infinity; continue; }
+    const u = (-w[i] - p[i]) / d[i], v = (w[i] - p[i]) / d[i];
+    t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+  }
+  return t0 <= t1 ? t0 : Infinity;
+}
+const inside = (s, x, z, pad) => hit(s, x, z, 1, 0, pad) === 0;
+/* Nothing in the way of a body of radius pad going from a to b (solids it already touches at a do not count, or a
+   character standing at a wall could never leave it). */
+const clear = (sol, ax, az, bx, bz, pad) => { const L = hyp(bx - ax, bz - az) || 1e-9; return sol.every(s => { const t = hit(s, ax, az, (bx - ax) / L, (bz - az) / L, pad); return t === 0 || t >= L; }); };
+
+/* A* on a grid (cell m) from o to p over the solids grown by pad, then string-pulled to the corners it turns at: the way
+   round a tree or a parked car that the street route does not see. [] when the straight line is clear or no way exists. */
+function detour(sol, o, p, pad, cell) {
+  if (clear(sol, o.x, o.z, p.x, p.z, pad)) return [];
+  const x0 = Math.min(o.x, p.x) - 8, z0 = Math.min(o.z, p.z) - 8, nx = Math.ceil((Math.max(o.x, p.x) + 8 - x0) / cell), nz = Math.ceil((Math.max(o.z, p.z) + 8 - z0) / cell);
+  const at = (x, z) => Math.floor((x - x0) / cell) + Math.floor((z - z0) / cell) * nx, cx = i => x0 + (i % nx + 0.5) * cell, cz = i => z0 + ((i / nx | 0) + 0.5) * cell;
+  const wall = new Uint8Array(nx * nz);
+  for (const s of sol) {   // mark only the cells under each solid's grown bounding box
+    const e = (s.r || hyp(s.hx, s.hz)) + pad, i0 = Math.max(0, Math.floor((s.x - e - x0) / cell)), i1 = Math.min(nx - 1, Math.floor((s.x + e - x0) / cell));
+    for (let j = Math.max(0, Math.floor((s.z - e - z0) / cell)); j <= Math.min(nz - 1, Math.floor((s.z + e - z0) / cell)); j++)
+      for (let i = i0; i <= i1; i++) if (!wall[i + j * nx] && inside(s, x0 + (i + 0.5) * cell, z0 + (j + 0.5) * cell, pad)) wall[i + j * nx] = 1;
+  }
+  const S = at(o.x, o.z), E = at(p.x, p.z), g = new Float32Array(nx * nz).fill(Infinity), from = new Int32Array(nx * nz).fill(-1);
+  if (wall[E]) return [];
+  wall[S] = 0; g[S] = 0;
+  const heap = [[0, S]], push = e => { heap.push(e); for (let i = heap.length - 1; i && heap[i - 1 >> 1][0] > heap[i][0]; i = i - 1 >> 1) [heap[i], heap[i - 1 >> 1]] = [heap[i - 1 >> 1], heap[i]]; };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
+  while (heap.length) {
+    const [f, u] = pop();
+    if (u === E) break;
+    if (f - hyp(cx(u) - p.x, cz(u) - p.z) > g[u] + 1e-6) continue;
+    const ux = u % nx, uz = u / nx | 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const vx = ux + dx, vz = uz + dz, v = vx + vz * nx;
+      if ((!dx && !dz) || vx < 0 || vz < 0 || vx >= nx || vz >= nz || wall[v] || (dx && dz && (wall[ux + dx + uz * nx] || wall[ux + (uz + dz) * nx]))) continue;
+      const d = g[u] + (dx && dz ? Math.SQRT2 : 1) * cell;
+      if (d < g[v]) { g[v] = d; from[v] = u; push([d + hyp(cx(v) - p.x, cz(v) - p.z), v]); }
+    }
+  }
+  if (from[E] < 0) return [];
+  const path = [];
+  for (let v = from[E]; v !== S && v >= 0; v = from[v]) path.unshift({ x: cx(v), z: cz(v) });
+  path.push(p);
+  const out = [];   // string-pull: from each corner, the farthest path point it can still go to straight
+  for (let a = o, i = 0; i < path.length;) {
+    let j = path.length - 1;
+    while (j > i && !clear(sol, a.x, a.z, path[j].x, path[j].z, pad)) j--;
+    out.push(path[j]); a = path[j]; i = j + 1;
+  }
+  return out;
+}
+
 export function createEgo(sim) {
   const hist = [], trail = [];   // hist: { t, x, z, h, dist } every SAMPLE_S over LOOP_S; trail = the last HIST_S of it
-  const ego = { stuck: 0, loop: false, stuckTotal: 0, loops: 0, target: null, route: [], dist: null, closing: false, inputs: [] };
+  const ego = { stuck: 0, loop: false, stuckTotal: 0, loops: 0, target: null, route: [], dist: null, closing: false, inputs: [], solids: [], rays: RAYS.map(() => VIEW_R), view: VIEW_R, blocked: null };
   let lastBest = Infinity, lastKey = '', loopOn = false;
 
   const body = () => { const P = sim.player, c = P.state === 'driving' ? P.car : null; return { P, c, o: c || P, h: c ? c.h : P.aim }; };
   const rel = (x, z, B = body()) => { const dx = x - B.o.x, dz = z - B.o.z, ch = Math.cos(B.h), sh = Math.sin(B.h); return { r: -dx * ch + dz * sh, f: dx * sh + dz * ch }; };
   const bearing = q => deg(Math.atan2(q.r, q.f));
+  /* How far the AI looks: 5 m on foot (Jonas 19:14 "5m radius. Otherwise its not precise"), in a car what 1.5 s at this
+     speed covers, 5 to 30 m: at 15 m/s a 5 m view is a third of a second. */
+  const viewR = B => B.c ? Math.max(VIEW_R, Math.min(CAR_VIEW_R, Math.abs(B.c.speed) * LOOK_S)) : VIEW_R;
+
+  /* Everything the character can run into, as sim.js builds the colliders: people walk through benches and crates, cars
+     do not. `o` is the game object, so a target car is left out of its own detour. */
+  function solids(B) {
+    const out = [], add = (kind, x, z, hx, hz, h = 0, o = null) => out.push({ kind, x, z, hx, hz, h, o });
+    for (const b of sim.map.buildings) add('building', b.x, b.z, b.w / 2, b.d / 2);
+    for (const t of sim.map.trees) add('tree', t.x, t.z, 0.25, 0.25);
+    for (const t of sim.map.palms) add('tree', t.x, t.z, 0.2, 0.2);
+    add('fountain', sim.map.fountain.x, sim.map.fountain.z, sim.map.fountain.r, sim.map.fountain.r);
+    for (const p of sim.props) {
+      if (p.gone) continue;
+      if (p.kind === 'lamp') add('lamp post', p.x, p.z, 0.11, 0.11);
+      else if (p.kind === 'hydrant') out.push({ kind: 'hydrant', x: p.x, z: p.z, r: 0.4 });
+      else if (p.kind === 'fence') add('fence', p.x, p.z, 2, 0.06);
+      else if (B.c && p.kind === 'bench') add('bench', p.x, p.z, 0.9, 0.3, p.h);
+      else if (B.c && p.kind === 'crate') { const t = p.body ? p.body.translation() : p; add('crate', t.x, t.z, 0.45, 0.45); }
+    }
+    for (const c of sim.cars) if (c !== B.c) add(c.driver ? 'car' : 'parked car', c.x, c.z, c.T.hx, c.T.hz, c.h, c);
+    return out;
+  }
+  /* Eight rays from the body's edge, ahead then clockwise every 45 deg, capped at the view radius; the nearest solid ahead
+     is named, so "blocked_ahead" can say what by. */
+  function cast(B, sol, R) {
+    const own = B.c ? (ux, uz) => Math.min(B.c.T.hx / Math.abs(ux || 1e-9), B.c.T.hz / Math.abs(uz || 1e-9)) : () => PED_R;
+    let what = null;
+    const rays = RAYS.map((_, i) => {
+      const a = B.h - i * Math.PI / 4, dx = Math.sin(a), dz = Math.cos(a);
+      let d = Infinity, by = null;
+      for (const s of sol) { const t = hit(s, B.o.x, B.o.z, dx, dz); if (t < d) { d = t; by = s.kind; } }
+      if (i === 0) what = by;
+      return Math.max(0, Math.min(R, d - own(Math.sin(i * Math.PI / 4), Math.cos(i * Math.PI / 4))));
+    });
+    return { rays, what };
+  }
+  const metres = d => d < 3 ? d.toFixed(1) : String(Math.round(d));
 
   /* Where the named thing is, as a point to reach: a car's centre, a place's door (its street point when driving). */
   function goal(key, c) {
@@ -67,8 +169,17 @@ export function createEgo(sim) {
   ego.track = (key, reach = 1.5) => {
     const B = body(), t = sim.time;
     if (hist.length && t - hist[hist.length - 1].t < SAMPLE_S) return;
-    const g = goal(key, B.c);
-    ego.target = g; ego.route = g ? route(B.o, g) : []; ego.dist = g ? length(B.o, ego.route) : null;
+    const g = goal(key, B.c), sol = solids(B), R = viewR(B);
+    ego.solids = sol;
+    ego.target = g; ego.route = g ? route(B.o, g) : [];
+    if (ego.route.length) {   // the first leg round what stands in it, at most DETOUR_M ahead
+      const p = ego.route[0], L = hyp(p.x - B.o.x, p.z - B.o.z), k = Math.min(1, DETOUR_M / (L || 1)), q = k < 1 ? { x: B.o.x + (p.x - B.o.x) * k, z: B.o.z + (p.z - B.o.z) * k } : p;
+      const round = detour(sol.filter(s => s.o !== g.o && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30), B.o, q, B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, B.c ? 1 : 0.5);
+      if (round.length) ego.route = [...(q === p ? round.slice(0, -1) : round), ...ego.route];
+    }
+    ego.dist = g ? length(B.o, ego.route) : null;
+    const seen = cast(B, sol.filter(s => hyp(s.x - B.o.x, s.z - B.o.z) < R + 25), R);
+    ego.rays = seen.rays; ego.view = R;
     if (key !== lastKey) { lastKey = key; lastBest = Infinity; ego.stuck = 0; }
     /* STUCK = not getting nearer AND not moving: chasing a jogger who keeps the gap is not stuck, a wall is. */
     const arrived = ego.dist !== null && hyp(g.x - B.o.x, g.z - B.o.z) < reach, sec = hist.find(p => t - p.t <= 1.05);
@@ -77,6 +188,11 @@ export function createEgo(sim) {
     else { ego.stuck += SAMPLE_S; ego.stuckTotal += SAMPLE_S; }
     hist.push({ t, x: B.o.x, z: B.o.z, h: B.h, dist: ego.dist });
     while (t - hist[0].t > LOOP_S) hist.shift();
+    /* Speed over the ground, not the walk speed asked for: against a trunk P.v still says 2.3. Pushing forward (MOVE or
+       THROTTLE over the centre) at under 0.2 m/s with something in front = blocked, not a slow answer. */
+    const back = hist.find(p => t - p.t <= 0.55);
+    ego.speed = B.c ? Math.abs(B.c.speed) : back && t > back.t ? hyp(B.o.x - back.x, B.o.z - back.z) / (t - back.t) : Math.abs(B.P.v);
+    ego.blocked = +(ego.inputs[ego.inputs.length - 1] || '5')[0] >= 6 && ego.speed < 0.2 && seen.rays[0] < 1 ? seen.what : null;
     trail.length = 0; trail.push(...hist.filter(p => t - p.t <= HIST_S));
     const ago = hist.find(p => t - p.t <= 1.05) || hist[0];
     ego.closing = ego.dist !== null && ago.dist !== null && ego.dist < ago.dist - 0.3;
@@ -103,7 +219,8 @@ export function createEgo(sim) {
     if (g.kind === 'car') return d < g.o.T.hx + 1.6 ? 'get in: door in reach' : 'get in: door not in reach';
     if (g.kind === 'place') return d < 2 ? 'arrived, stand' : 'go there';
     if (/grenade/.test(w)) return d > 9 && d < 16 ? 'grenade: in range' : 'grenade: not in range';
-    if (g.kind === 'barrel' || /shoot|gun|pistol|rifle|fire/.test(w)) {
+    /* A knock-out step with a gun in hand gets the shot too: a punch needs 1.3 m, and a jogger never lets it get that close. */
+    if (g.kind === 'barrel' || /shoot|gun|pistol|rifle|fire/.test(w) || (g.kind === 'ped' && sense.weapon !== 'fists' && /knock|rob|mug|beat|take .*down|attack|kill/.test(w))) {
       if (sense.weapon === 'fists') return 'shoot: no gun in hand';
       return sim.clearLine(B.o.x, B.o.z, g.x, g.z) ? `shoot: clear shot, target ${side(bearing(q))}, el 0` : 'shoot: no clear shot';
     }
@@ -115,8 +232,9 @@ export function createEgo(sim) {
     const B = body(), g = ego.target, wp = ego.route[0];
     const r = wp ? rel(wp.x, wp.z, B) : null, turn = Math.round((ego.turn || 0) / 10) * 10;
     return [B.c ? 'car' : `foot, ${sense.weapon} in hand`, `free ${sense.free.ahead} ${sense.free.left} ${sense.free.right}`,
-      `v ${Math.abs(B.c ? B.c.speed : B.P.v).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
-      ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
+      `rays ${Math.round(ego.view)}: ${ego.rays.map(metres).join(' ')}`,
+      `v ${(ego.speed ?? 0).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
+      ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
       want(intent, B, g, sense)].join(' | ');
   };
 
@@ -139,16 +257,18 @@ export function createEgo(sim) {
       `flag: ${ego.flag()}${ego.loop ? ' (went back and forth for 20 s: pick another way or another target for this step)' : ego.stuck >= 3 ? ' (no progress: go around, or call the step failed)' : ''}`,
       `route waypoints (x right, y ahead, m): ${wps.join('  ') || 'none'}`,
       `free m: ahead ${sense.free.ahead} left ${sense.free.left} right ${sense.free.right} behind ${sense.free.behind}`,
+      `rays m to the nearest solid (${RAYS.join(', ')}; capped at ${Math.round(ego.view)}): ${ego.rays.map(metres).join(' ')}${ego.blocked ? ` | blocked_ahead by a ${ego.blocked}` : ''}`,
       `last inputs: ${ego.inputs.join(' ') || 'none'}`,
       'near (id kind x right y ahead | dist side | state):', ...near].join('\n');
   };
 
-  /* Heading-up map VIEW_R metres round the character, who is at the centre (cx, cy): true-size buildings, tree trunks, cars and
-     people, rings at 1, 2.5 and 5 m, the own path of the last 10 s fading out, the route dashed and the goal pinned to the edge
-     with its distance. 5 m, not 50 (Jonas 19:14 "It should be smaller as well. 5m radius. Otherwise its not precise"): at 3.2
-     px/m a pixel was 0.3 m; what lies further is in the text (route and target distance, the nearest things). */
+  /* Heading-up map round the character, who is at the centre (cx, cy): every solid at its true collider size in one bright
+     colour, cars and people, rings at a fifth, half and all of the view radius, the own path of the last 10 s fading out,
+     the route dashed with the detour's numbered points and the goal pinned to the edge with its distance. The radius is
+     5 m on foot (Jonas 19:14 "It should be smaller as well. 5m radius. Otherwise its not precise"), 1.5 s ahead in a car;
+     what lies further is in the text (route and target distance, the nearest things). */
   ego.draw = (ctx, x0, y0, W, H, labels = true) => {
-    const B = body(), cx = x0 + W / 2, cy = y0 + H / 2, k = Math.min(W, H) / 2 / VIEW_R, ch = Math.cos(B.h), sh = Math.sin(B.h);
+    const B = body(), R = viewR(B), cx = x0 + W / 2, cy = y0 + H / 2, k = Math.min(W, H) / 2 / R, ch = Math.cos(B.h), sh = Math.sin(B.h);
     const to = (x, z) => { const dx = x - B.o.x, dz = z - B.o.z; return [cx + (-dx * ch + dz * sh) * k, cy - (dx * sh + dz * ch) * k]; };
     const poly = (pts, fill) => { ctx.beginPath(); pts.forEach(([x, z], i) => ctx[i ? 'lineTo' : 'moveTo'](...to(x, z))); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); };
     const box = (x, z, h, hx, hz, fill) => { const c = Math.cos(h), s = Math.sin(h); poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * hx * c + b * hz * s, z - a * hx * s + b * hz * c]), fill); };
@@ -158,10 +278,12 @@ export function createEgo(sim) {
       const [ax, az] = NODES[a], [bx, bz] = NODES[b], hw = ROAD_HW;
       poly([[Math.min(ax, bx) - hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.max(az, bz) + hw], [Math.min(ax, bx) - hw, Math.max(az, bz) + hw]], '#2c3240');
     }
-    for (const b of sim.map.buildings) box(b.x, b.z, 0, b.w / 2, b.d / 2, '#5a6378');
-    for (const t of [...sim.map.trees, ...sim.map.palms]) { const [x, y] = to(t.x, t.z); ctx.fillStyle = '#4f8a5a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 0.4 * k), 0, 7); ctx.fill(); }   // trunks block a walk like a wall
+    for (const s of ego.solids) if (s.kind !== 'car' && s.kind !== 'parked car') {   // the colliders at true size, one bright colour: all of it stops you
+      if (s.r) { const [x, y] = to(s.x, s.z); ctx.fillStyle = '#f2f4f8'; ctx.beginPath(); ctx.arc(x, y, s.r * k, 0, 7); ctx.fill(); }
+      else box(s.x, s.z, s.h, s.hx, s.hz, '#f2f4f8');
+    }
     ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.font = '600 10px system-ui, sans-serif'; ctx.textAlign = 'left';
-    for (const r of [1, 2.5, 5]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 7); ctx.stroke(); if (labels) ctx.fillText(`${r} m`, cx + 3, cy - r * k - 3); }
+    for (const r of [R / 5, R / 2, R]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 7); ctx.stroke(); if (labels) ctx.fillText(`${+r.toFixed(1)} m`, cx + 3, cy - r * k - 3); }
     for (const p of PLACES) { const [x, y] = to(p.x, p.z); ctx.fillStyle = '#22e6ff'; ctx.fillRect(x - 3, y - 3, 6, 6); if (labels) ctx.fillText(p.name, x + 5, y + 3); }
     for (const c of sim.cars) if (c !== B.c) box(c.x, c.z, c.h, c.T.hx, c.T.hz, c.blown ? '#444' : c.damage >= 1 ? '#ff7a00' : c.driver ? '#c0c8d8' : '#7ea0ff');
     for (const b of sim.barrels) if (!b.gone) { const [x, y] = to(b.x, b.z); ctx.fillStyle = '#ff3030'; ctx.beginPath(); ctx.arc(x, y, Math.max(2, 0.4 * k), 0, 7); ctx.fill(); }
