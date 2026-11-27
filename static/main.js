@@ -7,7 +7,7 @@
    api/decide: L3 intent + a verdict on the active step) say in words what to get done, never how to move. Nothing
    in this file computes a stick value from a bearing: a wrong answer walks into a wall. */
 import RAPIER from './vendor/rapier.es.js';
-import { createSim } from './sim.js';
+import { createSim, WIRE } from './sim.js';
 import { createEgo } from './ego.js';
 import { createGfx } from './gfx.js';
 import { createSound } from './sound.js';
@@ -30,6 +30,7 @@ function dial(first = () => {}) {
     if (typeof m.data !== 'string') { if (net.sim) heard(m.data); return; }
     const j = JSON.parse(m.data);
     if (j.t === 'you') { sessionStorage.cityId = net.id = j.id; if (net.sim) sim.player.id = j.id; }   // the tab keeps its character over a reload or a dropped socket; the server may still hand a redial a new id
+    if (j.t === 'roster' && j.wire !== WIRE && Date.now() - (sessionStorage.cityReload || 0) > 30000) { sessionStorage.cityReload = Date.now(); return location.reload(); }   // the server was redeployed with another snapshot layout: fetch the page that reads it (at most twice a minute)
     if (j.t === 'roster') { net.roster = j; if (net.sim) roster(); else if (j.players.some(q => q[1] === net.id)) { net.on = true; first(true); } }
     if (j.t === 'ev' && net.sim) net.events.push(...j.e.map(happened));
   };

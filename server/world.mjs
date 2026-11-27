@@ -9,7 +9,7 @@
 //   node server/world.mjs load 50 10 the same in real time for 10 minutes, one line a minute with tick rate and CPU
 import { createInterface } from 'node:readline';
 import RAPIER from '../static/vendor/rapier.es.js';
-import { createSim, mulberry } from '../static/sim.js';
+import { createSim, mulberry, WIRE } from '../static/sim.js';
 
 const TICK = 1000 / 60, SNAP_EVERY = 2, FULL_EVERY = 60, MAX_PLAYERS = 64, IDLE_S = 30;
 await RAPIER.init();
@@ -35,7 +35,7 @@ function tick() {
   if (++n % SNAP_EVERY) return null;
   for (const [id, t] of seen) if (sim.time - t > IDLE_S) { sim.leave(id); seen.delete(id); roster = true; }   // a socket that died without a leave
   const text = [];
-  if (roster) text.push(JSON.stringify({ t: 'roster', players: sim.players.map(q => [q.slot, q.id, q.name, +!!q.ai]), gone: sim.props.flatMap((p, i) => p.gone ? [i] : []) }));
+  if (roster) text.push(JSON.stringify({ t: 'roster', wire: WIRE, players: sim.players.map(q => [q.slot, q.id, q.name, +!!q.ai]), gone: sim.props.flatMap((p, i) => p.gone ? [i] : []) }));
   if (events.length) text.push(JSON.stringify({ t: 'ev', e: events }));
   const snap = sim.snapshot(roster || n % FULL_EVERY === 0);
   events = []; roster = false;
