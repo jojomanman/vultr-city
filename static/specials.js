@@ -67,7 +67,7 @@ export function createSpecials(sim, k) {
     let want = b.scared > 0 ? 8.5 : b.cruise;
     if (ahead && (!ahead.still || ahead.f < 6)) {
       want = Math.min(want, Math.max(0, (ahead.f - 2.2) * 0.9));
-      if (ahead.person && ahead.f < 7 && sim.time - b.bell > 3) { b.bell = sim.time; sim.events.push({ type: 'bell', x: b.x, z: b.z }); }
+      if (ahead.person && sim.time - b.bell > 3) { b.bell = sim.time; sim.events.push({ type: 'bell', x: b.x, z: b.z }); }
     }
     b.scared = Math.max(0, b.scared - DT);
     b.v += clamp(want - b.v, -5 * DT, 1.4 * DT);
@@ -106,7 +106,9 @@ export function createSpecials(sim, k) {
     for (const e of sim.events) {   // a shot or a blast: bark at it, then run from it
       if (e.type !== 'shot' && e.type !== 'boom') continue;
       const x = e.type === 'boom' ? e.x : e.fx, z = e.type === 'boom' ? e.z : e.fz;
-      if (hyp(x - d.x, z - d.z) < (e.type === 'boom' ? 50 : 40) && d.act !== 'flee') { d.fear = { x, z }; d.act = 'bark'; d.t = 0; d.foe = null; }
+      if (hyp(x - d.x, z - d.z) > (e.type === 'boom' ? 50 : 40)) continue;
+      d.fear = { x, z };
+      if (d.act !== 'flee' && d.act !== 'bark') { d.act = 'bark'; d.t = 0; d.foe = null; }
     }
     let foe = null, fd = 1e9;   // what a dog minds: an armed or running player, someone fighting, a passing bike
     for (const p of everyone()) {

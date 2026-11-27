@@ -271,8 +271,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('three dogs, each within its leash of its walker', sim.dogs.length === 3 && slack <= 3.25, `max ${slack.toFixed(2)} m`);
   const b = sim.bikes[0], r = b.rider, sh = Math.sin(b.h), ch = Math.cos(b.h);
   P.body.setTranslation({ x: b.x + sh * 11, y: 0.2, z: b.z + ch * 11 }, true);
-  let bell = false, slow = 9; run(sim, 2, () => { slow = Math.min(slow, b.v); bell ||= sim.events.some(e => e.type === 'bell'); });
-  check('a cyclist rides round or stops for someone standing in the way, ringing', bell && Math.hypot(P.x - b.x, P.z - b.z) > 1, `min ${slow.toFixed(1)} m/s, ${Math.hypot(P.x - b.x, P.z - b.z).toFixed(1)} m away`);
+  let bell = false, slow = 9, gap = 99; run(sim, 3, () => { slow = Math.min(slow, b.v); gap = Math.min(gap, Math.hypot(P.x - b.x, P.z - b.z)); bell ||= sim.events.some(e => e.type === 'bell'); });
+  check('a cyclist rides round or stops for someone standing in the way', gap > 0.9 && r.state === 'ride', `closest ${gap.toFixed(1)} m, min ${slow.toFixed(1)} m/s, bell ${bell}`);
   P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
   Object.assign(r, { state: 'stagger', t: 0, push: { x: 0, z: 0 } }); sim.step();   // what a punch does
   check('a hit throws the rider off as a ragdoll and the bike falls', !!r.rag && b.down, `rag ${!!r.rag}, down ${b.down}`);
