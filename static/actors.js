@@ -1,31 +1,50 @@
 /* Cars and people as meshes, posed every frame from the sim's bodies.
-   Cars are Kenney's CC0 Car Kit glTF (see ASSETS.md), each fitted to its type's collider and repainted per car; the
-   wheels are the Kit's own, placed and spun by the sim's vehicle controller. People are CC0 rigged glTF humans (see
-   ASSETS.md), cloned per ped and crossfaded between clips by sim state; knocked down, they hold the fall pose where the ragdoll lies. */
+   Sedans, SUVs and police cars are Kenney's CC0 Car Kit glTF, each fitted to its type's collider and repainted per car;
+   the sports car is Khronos's CC-BY Car Concept (see ASSETS.md). Wheels are the models' own, placed and spun by the
+   sim's vehicle controller. People are CC0 rigged glTF humans (see ASSETS.md), cloned per ped and crossfaded between
+   clips by sim state; knocked down, they hold the fall pose where the ragdoll lies. */
 import * as THREE from 'three';
-import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from './vendor/addons/BufferGeometryUtils.js';
 import { GLTFLoader } from './vendor/addons/GLTFLoader.js';
 import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
 import { CAR_TYPES, mulberry } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PAINT = { red: 0xa80f16, white: 0xdfe1e4, black: 0x0b0b0d, silver: 0x8d949b, blue: 0x12409a, yellow: 0xd9a60c, green: 0x195c33, orange: 0xd2581a, teal: 0x0f8080, purple: 0x52268f };
-const CAR_GLB = { sedan: 'sedan', sport: 'sedan-sports', suv: 'suv', police: 'police' };
+const CAR_GLB = { sedan: 'sedan', sport: 'carconcept', suv: 'suv', police: 'police' };
 const isPolice = c => c.type === 'sedan' && +c.id.slice(3) % 4 === 0;
+const CREASE = 0.7;   // rad: the Kit's facets meet at under ~40 deg on its rounded parts, so shading smooths across them and keeps real edges
+/* Material slots of both kinds of model, then each model's own; each car gets its own paint, lamps and plate. */
+const PAINT_SLOT = 0, GLASS = 1, HEAD = 2, TAIL = 3;
 
+/* Triangles regrouped by role so one mesh draws with one material per role (group index = material slot). */
+function byRole(geo, role, n) {
+  const src = geo.index ? geo.toNonIndexed() : geo, names = Object.keys(src.attributes), lists = Array.from({ length: n }, () => []);
+  const A = names.map(k => src.attributes[k]);
+  for (let t = 0; t < A[0].count; t += 3) lists[role(t)].push(t);
+  const out = new THREE.BufferGeometry(), data = A.map(() => []);
+  let start = 0;
+  lists.forEach((list, m) => {
+    for (const t of list) for (let i = t; i < t + 3; i++) A.forEach((a, k) => { for (let c = 0; c < a.itemSize; c++) data[k].push(a.getComponent(i, c)); });
+    out.addGroup(start, list.length * 3, m); start += list.length * 3;
+  });
+  names.forEach((k, j) => out.setAttribute(k, new THREE.Float32BufferAttribute(data[j], A[j].itemSize)));
+  return out;
+}
 /* The Kit paints every face from one cell of a shared colour atlas (16 columns x 4 rows of UV), so a face's cell says
-   what it is: row 1 is the body colour, which we repaint per car; the rest keep the atlas except glass and lamps.
-   Group order = material slot: 0 paint, 1 glass, 2 head lamp, 3 tail lamp, 4 atlas trim. */
-function roleOf(u, v, z, hz) {
+   what it is: row 1 is the body colour, which we repaint per car; the rest keep the atlas except glass and lamps. */
+function kitRole(u, v, z, hz) {
   const col = Math.floor(u * 16), row = Math.floor(v * 4);
-  if (row === 1) return 0;
-  if (row === 3 && col === 1) return 1;
-  if (row === 3 && col === 3) return 2;
-  if (row === 3 && col === 5 && z < -0.8 * hz) return 3;   // the police light bar uses the same red; only the rear face is a brake light
+  if (row === 1) return PAINT_SLOT;
+  if (row === 3 && col === 1) return GLASS;
+  if (row === 3 && col === 3) return HEAD;
+  if (row === 3 && col === 5 && z < -0.8 * hz) return TAIL;   // the police light bar uses the same red; only the rear face is a brake light
   return 4;
 }
 /* One Kit model fitted to a sim type: the body stretched to the collider's length and width and to the cabin's
-   roof height, its wheel arches wherever that puts them, wheels scaled to the physics radius. */
+   roof height, sat a little lower over its wheels than the Kit's toy stance, wheels scaled to the physics radius and
+   split into tyre and rim by distance from the hub. The sill and arches get darker vertex colour: road grime and the
+   occlusion the flat atlas lacks. */
 function fitCar(gltf, T) {
   const root = gltf.scene, parts = [], wheels = {};
   root.updateMatrixWorld(true);
@@ -37,46 +56,110 @@ function fitCar(gltf, T) {
   const body = mergeGeometries(parts.map(g => g.toNonIndexed())), box = new THREE.Box3().setFromBufferAttribute(body.attributes.position);
   const fl = wheels['wheel-front-left'], wy = fl.getWorldPosition(new THREE.Vector3()).y;
   const sx = T.hx / box.max.x, sz = 2 * T.hz / (box.max.z - box.min.z), sy = (T.clear + 2 * T.hy + 2 * T.cabin[1]) / box.max.y;
-  const k = T.r / wy, y0 = T.r - T.clear - T.hy - wy * sy;
+  const k = T.r / wy, hub = T.r - T.clear - T.hy, y0 = hub - wy * sy - 0.05;
   body.translate(0, 0, -(box.max.z + box.min.z) / 2).scale(sx, sy, sz).translate(0, y0, 0);
-  const pos = body.attributes.position, uv = body.attributes.uv, tris = [[], [], [], [], []];
-  for (let t = 0; t < pos.count; t += 3) {
-    const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3, v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
-    tris[roleOf(u, v, (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3, T.hz)].push(t);
+  const pos = body.attributes.position, uv = body.attributes.uv, mid = (a, t, c) => (a.getComponent(t, c) + a.getComponent(t + 1, c) + a.getComponent(t + 2, c)) / 3;
+  const geo = byRole(body, t => kitRole(mid(uv, t, 0), mid(uv, t, 1), mid(pos, t, 2), T.hz), 5);
+  toCreasedNormals(geo, CREASE);
+  const p = geo.attributes.position, grime = [], floor = -T.clear - T.hy;
+  for (let i = 0; i < p.count; i++) {
+    const up = clamp((p.getY(i) - floor - 0.1) / 0.45, 0, 1), arch = Math.min(...[1, -1].map(s => Math.abs(p.getZ(i) - s * T.wb))) < T.r * 1.3 && p.getY(i) < hub + T.r * 1.2 ? 0.8 : 1;
+    const g = (0.55 + 0.45 * up) * arch; grime.push(g, g * 0.97, g * 0.93);
   }
-  const P = [], UV = [], geo = new THREE.BufferGeometry();
-  let start = 0;
-  tris.forEach((list, m) => {
-    for (const t of list) for (let i = t; i < t + 3; i++) { P.push(pos.getX(i), pos.getY(i), pos.getZ(i)); UV.push(uv.getX(i), uv.getY(i)); }
-    geo.addGroup(start, list.length * 3, m); start += list.length * 3;
-  });
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(grime, 3));
   // sim wheel order: (+x,+z) (-x,+z) (+x,-z) (-x,-z); the Kit's left is +x and its nose +z, like ours
   const wheel = ['front-left', 'front-right', 'back-left', 'back-right'].map(n => {
-    const w = wheels['wheel-' + n], p = w.getWorldPosition(new THREE.Vector3());
-    return { geo: w.geometry.clone().scale(k, k, k), x: p.x * sx, z: (p.z - (box.max.z + box.min.z) / 2) * sz };
+    const w = wheels['wheel-' + n], q = w.getWorldPosition(new THREE.Vector3()), g = w.geometry.clone().scale(k, k, k), a = g.index ? g.toNonIndexed() : g;
+    const P = a.attributes.position, geo = byRole(a, t => Math.hypot(mid(P, t, 1), mid(P, t, 2)) < T.r * 0.66 ? 1 : 0, 2);   // the axle is x
+    toCreasedNormals(geo, CREASE);
+    return { geo, mats: [MAT.tyre, MAT.chrome], x: q.x * sx, z: (q.z - (box.max.z + box.min.z) / 2) * sz };
   });
-  return { body: geo, wheel, atlas: fl.material.map };
+  const trim = new THREE.MeshPhysicalMaterial({ map: fl.material.map, color: 0x8c8c8c, vertexColors: true, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+  const paint = new THREE.MeshPhysicalMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.0 });
+  return { body: geo, mats: [paint, MAT.glass, MAT.head, null, trim], wheel, plate: [T.hz, hub] };
+}
+/* Car Concept (Khronos glTF sample, CC-BY 4.0): nose on +z and left on +x like the Kit, a few dozen named parts with real
+   PBR paint (clearcoat over a flake normal map), tyres with sidewalls, rims and brake discs. Its parts are merged by
+   material into one body and four wheels; scaled uniformly to the collider's length and set on the physics wheels. */
+const CONCEPT_WHEELS = ['WheelFrontL', 'WheelFrontR', 'WheelRearL', 'WheelRearR'];
+const flat = g => {   // gltfpack quantises: back to plain floats with the same three attributes, so parts merge
+  const out = new THREE.BufferGeometry(), a = g.index ? g.toNonIndexed() : g;
+  for (const [k, n] of [['position', 3], ['normal', 3], ['uv', 2]]) {
+    const s = a.attributes[k], arr = new Float32Array(a.attributes.position.count * n);
+    if (s) for (let i = 0; i < s.count; i++) for (let c = 0; c < n; c++) arr[i * n + c] = s.getComponent(i, c);
+    out.setAttribute(k, new THREE.BufferAttribute(arr, n));
+  }
+  return out;
+};
+function fitConcept(gltf, T) {
+  const root = gltf.scene; root.updateMatrixWorld(true);
+  const body = new Map(), wheels = CONCEPT_WHEELS.map(() => new Map()), slotOf = m => /^Paint 1/.test(m.name) ? PAINT_SLOT : m.name === 'Glass' ? GLASS : m.name === 'Headlight' ? HEAD : m.name === 'Brakelight' ? TAIL : -1;
+  const add = (map, m, g) => { if (!map.has(m)) map.set(m, []); map.get(m).push(g); };
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    let w = -1; for (let p = o; p && w < 0; p = p.parent) w = CONCEPT_WHEELS.indexOf(p.name);
+    add(w < 0 ? body : wheels[w], o.material, flat(o.geometry).applyMatrix4(o.matrixWorld));
+  });
+  const merge = map => {   // one geometry, one group per material
+    const mats = [...map.keys()], geo = mergeGeometries(mats.map(m => mergeGeometries(map.get(m))), true);
+    return { geo, mats };
+  };
+  const B = merge(body), box = new THREE.Box3().setFromBufferAttribute(B.geo.attributes.position);
+  const W = wheels.map(merge), wb = W.map(w => new THREE.Box3().setFromBufferAttribute(w.geo.attributes.position));
+  const s = 2 * T.hz / (box.max.z - box.min.z), cz = (box.max.z + box.min.z) / 2, hub = T.r - T.clear - T.hy, wy = wb[0].getCenter(new THREE.Vector3()).y;
+  B.geo.translate(0, -wy, -cz).scale(s, s, s).translate(0, hub, 0);
+  const mats = [null, MAT.glass, MAT.head, null], slot = new Map();
+  for (const m of B.mats) {
+    const k = slotOf(m);
+    if (k === PAINT_SLOT) mats[k] ||= m;
+    slot.set(m, k >= 0 ? k : mats.push(m) - 1);
+  }
+  B.geo.groups.forEach((g, i) => { g.materialIndex = slot.get(B.mats[i]); });
+  const wheel = W.map(({ geo, mats }, i) => {
+    const c = wb[i].getCenter(new THREE.Vector3()), r = (wb[i].max.y - wb[i].min.y) / 2;
+    geo.translate(-c.x, -c.y, -c.z).scale(T.r / r, T.r / r, T.r / r);
+    return { geo, mats, x: c.x * s, z: (c.z - cz) * s };
+  });
+  return { body: B.geo, mats, wheel, plateSlot: mats.findIndex(m => m?.name === 'License') };
+}
+
+/* A licence plate per car: white EU-style plate, its letters from the car id so a car keeps its plate. */
+function plateTexture(id) {
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
+  const x = cv.getContext('2d'), r = mulberry(+id.slice(3) * 7919 + 17), L = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+  x.fillStyle = '#f2f2ee'; x.fillRect(0, 0, 512, 128); x.fillStyle = '#1d3f9e'; x.fillRect(0, 0, 58, 128);
+  x.strokeStyle = '#111'; x.lineWidth = 6; x.strokeRect(3, 3, 506, 122);
+  x.fillStyle = '#111'; x.font = 'bold 92px Arial, sans-serif'; x.textBaseline = 'middle'; x.textAlign = 'center';
+  x.fillText(`${[0, 0, 0].map(() => L[Math.floor(r() * L.length)]).join('')} ${String(Math.floor(r() * 900) + 100)}`, 285, 68);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
 }
 
 const MAT = {
-  glass: new THREE.MeshPhysicalMaterial({ color: 0x05080b, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.5, transparent: true, opacity: 0.9 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0x030507, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.6, transparent: true, opacity: 0.93 }),
   head: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff1d8).multiplyScalar(7) }),
   headOff: new THREE.MeshStandardMaterial({ color: 0xb8c0c8, roughness: 0.1, metalness: 0.9 }),
+  tyre: new THREE.MeshStandardMaterial({ color: 0x17171a, roughness: 0.88 }),
+  chrome: new THREE.MeshStandardMaterial({ color: 0xd4d8dc, roughness: 0.18, metalness: 1 }),
   burnt: new THREE.MeshStandardMaterial({ color: 0x120e0c, roughness: 0.95 }),
 };
-const BURNT = [MAT.burnt, MAT.glass, MAT.burnt, MAT.burnt, MAT.burnt];
 const CARS = {};   // model name -> fitted parts, filled once by createActors; police is fitted to the sedan's collider
 
 function carView(c, scene, glow) {
   const T = c.T, G = CARS[isPolice(c) ? 'police' : c.type], g = new THREE.Group();
-  const paint = new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.0 });
-  const tail = new THREE.MeshBasicMaterial({ color: 0xff1a12 });
-  const trim = new THREE.MeshPhysicalMaterial({ map: G.atlas, color: 0x8c8c8c, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
-  const rubber = new THREE.MeshStandardMaterial({ map: G.atlas, roughness: 0.8 });
-  const mats = [paint, MAT.glass, MAT.head, tail, trim], body = new THREE.Mesh(G.body.clone(), mats), base = G.body.attributes.position.array;
+  const paint = G.mats[PAINT_SLOT].clone(), tail = new THREE.MeshBasicMaterial({ color: 0xff1a12 }), plate = plateTexture(c.id);
+  const mats = G.mats.slice(); mats[PAINT_SLOT] = paint; mats[TAIL] = tail;
+  if (G.plateSlot >= 0) {   // the model's own plate: glTF texture conventions (no flip, its UV transform)
+    const src = G.mats[G.plateSlot], t = plate.clone(); t.flipY = false; t.offset.copy(src.map.offset); t.repeat.copy(src.map.repeat); t.needsUpdate = true;
+    mats[G.plateSlot] = src.clone(); mats[G.plateSlot].map = t;
+  }
+  const body = new THREE.Mesh(G.body.clone(), mats), base = G.body.attributes.position.array, BURNT = mats.map(m => m === MAT.glass ? m : MAT.burnt);
   body.castShadow = body.receiveShadow = true; g.add(body);
-  const wheels = G.wheel.map(w => { const m = new THREE.Mesh(w.geo, rubber); m.position.set(w.x, 0, w.z); m.castShadow = true; m.rotation.order = 'YXZ'; g.add(m); return m; });
+  if (G.plate) for (const s of [1, -1]) {   // the Kit has no plates: one on each bumper
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.52, 0.13), new THREE.MeshStandardMaterial({ map: plate, roughness: 0.4, metalness: 0.1 }));
+    m.position.set(0, G.plate[1], s * (G.plate[0] + 0.01)); if (s < 0) m.rotation.y = Math.PI; g.add(m);
+  }
+  const wheels = G.wheel.map(w => { const m = new THREE.Mesh(w.geo, w.mats); m.position.set(w.x, 0, w.z); m.castShadow = true; m.rotation.order = 'YXZ'; g.add(m); return m; });
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0xfff0d0).multiplyScalar(0.55), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
   beam.layers.set(1); scene.add(beam);
   scene.add(g);
@@ -87,7 +170,7 @@ function carView(c, scene, glow) {
     if (wrecked !== c.damage >= 1) {   // burnt out: everything but the glass goes to soot
       wrecked = c.damage >= 1;
       body.material = wrecked ? BURNT : mats;
-      for (const w of wheels) w.material = wrecked ? MAT.burnt : rubber;
+      wheels.forEach((w, i) => { w.material = wrecked ? MAT.burnt : G.wheel[i].mats; });
     }
     if (dents !== c.dents.length) {   // crumple: every dent pulls the nearby skin towards the middle of the car
       dents = c.dents.length;
@@ -102,12 +185,12 @@ function carView(c, scene, glow) {
         }
         p.setXYZ(i, x, y, z);
       }
-      p.needsUpdate = true; body.geometry.computeVertexNormals();
+      p.needsUpdate = true; if (c.dents.length) toCreasedNormals(body.geometry, CREASE);
     }
     const ang = -c.steer * T.steer / (1 + Math.abs(c.speed) * 0.05);
     wheels.forEach((w, i) => { w.position.y = c.connY - c.susp[i]; w.rotation.set(-c.spin[i], i < 2 ? ang : 0, 0); });
     const on = !!c.driver && c.damage < 1;
-    mats[2] = on ? MAT.head : MAT.headOff;
+    mats[HEAD] = on ? MAT.head : MAT.headOff;
     tail.color.setRGB(c.braking && on ? 9 : on ? 1.6 : 0.25, 0.05, 0.03);
     beam.visible = on && c.up > 0.7;
     if (on) { const s = Math.sin(c.h), k = Math.cos(c.h), d = T.hz + 5; beam.position.set(c.x + s * d, c.y - T.hy - T.clear + 0.04, c.z + k * d); beam.rotation.y = c.h; }
@@ -288,7 +371,7 @@ export async function createActors(scene, sim, glow) {
   }
   if (!CARS.sedan) {
     const gltf = await Promise.all(Object.values(CAR_GLB).map(n => rig.loadAsync(`./models/cars/${n}.glb`)));
-    Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = fitCar(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
+    Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = (t === 'sport' ? fitConcept : fitCar)(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
   }
   const views = [...sim.cars.map(c => carView(c, scene, glow)), ...sim.peds.map(p => pedView(p, scene))], mine = new Map();   // player -> view: in the shared city players come and go
   return (dt, cam) => {
