@@ -7,7 +7,7 @@
    shown as numbered waypoints, never pressed for the AI: the controller still works the five bars itself. */
 import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 
-const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35;
+const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5;
 const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
 
@@ -143,10 +143,12 @@ export function createEgo(sim) {
       'near (id kind x right y ahead | dist side | state):', ...near].join('\n');
   };
 
-  /* Heading-up map at a fixed scale, the character at (cx, cy): true-size buildings, tree trunks, cars and people, distance rings,
-     the own path of the last 10 s fading out, the goal with a dashed line and its distance, the next waypoints numbered. */
-  ego.draw = (ctx, x0, y0, W, H, k = 3.2, labels = true) => {
-    const B = body(), cx = x0 + W / 2, cy = y0 + H * 0.66, ch = Math.cos(B.h), sh = Math.sin(B.h);
+  /* Heading-up map VIEW_R metres round the character, who is at the centre (cx, cy): true-size buildings, tree trunks, cars and
+     people, rings at 1, 2.5 and 5 m, the own path of the last 10 s fading out, the route dashed and the goal pinned to the edge
+     with its distance. 5 m, not 50 (Jonas 19:14 "It should be smaller as well. 5m radius. Otherwise its not precise"): at 3.2
+     px/m a pixel was 0.3 m; what lies further is in the text (route and target distance, the nearest things). */
+  ego.draw = (ctx, x0, y0, W, H, labels = true) => {
+    const B = body(), cx = x0 + W / 2, cy = y0 + H / 2, k = Math.min(W, H) / 2 / VIEW_R, ch = Math.cos(B.h), sh = Math.sin(B.h);
     const to = (x, z) => { const dx = x - B.o.x, dz = z - B.o.z; return [cx + (-dx * ch + dz * sh) * k, cy - (dx * sh + dz * ch) * k]; };
     const poly = (pts, fill) => { ctx.beginPath(); pts.forEach(([x, z], i) => ctx[i ? 'lineTo' : 'moveTo'](...to(x, z))); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); };
     const box = (x, z, h, hx, hz, fill) => { const c = Math.cos(h), s = Math.sin(h); poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + a * hx * c + b * hz * s, z - a * hx * s + b * hz * c]), fill); };
@@ -159,7 +161,7 @@ export function createEgo(sim) {
     for (const b of sim.map.buildings) box(b.x, b.z, 0, b.w / 2, b.d / 2, '#5a6378');
     for (const t of [...sim.map.trees, ...sim.map.palms]) { const [x, y] = to(t.x, t.z); ctx.fillStyle = '#4f8a5a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 0.4 * k), 0, 7); ctx.fill(); }   // trunks block a walk like a wall
     ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.font = '600 10px system-ui, sans-serif'; ctx.textAlign = 'left';
-    for (const r of [10, 25, 50]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 7); ctx.stroke(); if (labels) ctx.fillText(`${r} m`, cx + 3, cy - r * k - 3); }
+    for (const r of [1, 2.5, 5]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 7); ctx.stroke(); if (labels) ctx.fillText(`${r} m`, cx + 3, cy - r * k - 3); }
     for (const p of PLACES) { const [x, y] = to(p.x, p.z); ctx.fillStyle = '#22e6ff'; ctx.fillRect(x - 3, y - 3, 6, 6); if (labels) ctx.fillText(p.name, x + 5, y + 3); }
     for (const c of sim.cars) if (c !== B.c) box(c.x, c.z, c.h, c.T.hx, c.T.hz, c.blown ? '#444' : c.damage >= 1 ? '#ff7a00' : c.driver ? '#c0c8d8' : '#7ea0ff');
     for (const b of sim.barrels) if (!b.gone) { const [x, y] = to(b.x, b.z); ctx.fillStyle = '#ff3030'; ctx.beginPath(); ctx.arc(x, y, Math.max(2, 0.4 * k), 0, 7); ctx.fill(); }

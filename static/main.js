@@ -79,7 +79,7 @@ const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 /* plan: { goal, motive, steps }, stat: per step 'todo' | 'done' | 'failed'; ctl: the controller loop (inputs = its last raw answer) */
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, stepAt: 0, done: 0, lost: 0, decides: 0, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
-  pad: idle(), ctl: { n: 0, applied: 0, flying: 0, lanes: 1, rate: CTL_HZ, pages: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
+  pad: idle(), ctl: { n: 0, applied: 0, at: -1e9, flying: 0, lanes: 1, rate: CTL_HZ, pages: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
 window.CITY = { sim, gfx, AI, net, ego };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the heading-up ego map (ego.js), and on every CAM_EVERY-th call the chase camera under it ----
@@ -167,7 +167,7 @@ async function control(now) {
     c.lanes = j.lanes; c.rate = j.rate; c.pages = j.pages;
     if (!j.inputs) return;   // over this page's share and no free Jev slot: the pad stays as it is
     if (sim.mode !== 'ai' || n < c.applied || driving !== (sim.player.state === 'driving')) return;
-    press(j.inputs, driving); c.applied = n;
+    press(j.inputs, driving); c.applied = n; c.at = performance.now();
     ego.inputs.push(j.inputs.raw); if (ego.inputs.length > 3) ego.inputs.shift();
     setTimeout(() => { if (c.applied === n) for (const b of TAPS) AI.pad[b] = false; }, TAP_MS);
     const at = performance.now();
@@ -282,9 +282,10 @@ function input(pad = sim.pad) {
 /* Two pairs of hands on one pad while the model plays: what the player presses wins on those controls, and stays theirs for
    HOLD_MS after the last press (a tap is not undone by the model's next answer); everything else stays the model's. Moving
    and driving are one control: the model's stick must not leak into a direction the player holds. */
-const MOVE = ['mx', 'mz', 'run', 'steer', 'throttle', 'brake'], HOLD_MS = 1000, own = {};
+const MOVE = ['mx', 'mz', 'run', 'steer', 'throttle', 'brake'], HOLD_MS = 1000, STALE_MS = 1200, own = {};
 const hands = now => Object.values(own).some(t => now - t < HOLD_MS);
 function share(now) {
+  if (now - AI.ctl.at > STALE_MS) Object.assign(AI.pad, idle());   // no fresh answer (429s, a slow call): let go, a held TURN spun the character
   const mine = input(idle());
   if (MOVE.some(k => mine[k])) for (const k of MOVE) own[k] = now;
   for (const k in mine) if (k !== 'look') {
@@ -372,7 +373,7 @@ function hud() {
   $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> of this page's ${c.rate}/s share (${c.pages} playing${c.by === 'Jev' ? ', now on the Jev CPU model' : ''}) · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
-  ego.draw(mini, 0, 0, 180, 180, 1.6, false);
+  ego.draw(mini, 0, 0, 180, 180, false);
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();

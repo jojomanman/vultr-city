@@ -63,7 +63,20 @@ const hold = (sim, x, z, run) => { const P = sim.player, d = Math.hypot(x - P.x,
   check('in a car: line starts "car", ends with a drive action', P.state === 'driving' && line.startsWith('car |') && LINE.test(line) && /\| (drive there|arrived, stop)$/.test(line), `${P.state} ${line}`);
   let calls = 0;
   const ctx = new Proxy({}, { get: (o, k) => k in o ? o[k] : () => { calls++; }, set: (o, k, v) => { o[k] = v; return true; } });
-  try { ego.draw(ctx, 0, 0, 320, 320); ego.draw(ctx, 0, 0, 180, 180, 1.6, false); check('map draws (car, route, rings)', calls > 100, calls); }
+  try { ego.draw(ctx, 0, 0, 320, 320); ego.draw(ctx, 0, 0, 180, 180, false); check('map draws (car, route, rings)', calls > 100, calls); }
   catch (e) { check('map draws (car, route, rings)', false, e.message); }
+}
+{ // map accuracy: people put at known offsets in the character's frame are drawn where they are, within 0.1 m.
+  // Truth comes from the game's own frame, not ego.js: press() strafes right along (-cos aim, sin aim), forward is (sin aim, cos aim).
+  const sim = await createSim(RAPIER), ego = createEgo(sim), P = sim.player, W = 320, k = W / 2 / 5;
+  put(sim, -84, -20); P.aim = 0.7;
+  const R = [-Math.cos(P.aim), Math.sin(P.aim)], F = [Math.sin(P.aim), Math.cos(P.aim)], spots = [[3, 2], [-1.5, 4], [0.5, -2.5], [-4, -1]];
+  const peds = sim.peds.filter(p => p.state !== 'driving').slice(0, spots.length);
+  peds.forEach((p, i) => { const [r, f] = spots[i]; p.x = P.x + r * R[0] + f * F[0]; p.z = P.z + r * R[1] + f * F[1]; });
+  const arcs = [], ctx = new Proxy({}, { get: (o, k) => k in o ? o[k] : k === 'arc' ? (x, y, rad) => arcs.push([x, y, rad]) : () => {}, set: (o, k, v) => { o[k] = v; return true; } });
+  ego.draw(ctx, 0, 0, W, W);
+  const err = spots.map(([r, f]) => Math.min(...arcs.map(([x, y]) => Math.hypot((x - W / 2) / k - r, (W / 2 - y) / k - f))));
+  check('map: people drawn within 0.1 m of where they stand (right, ahead, behind, left)', err.every(e => e < 0.1), err.map(e => e.toFixed(3)).join(' '));
+  check('map: a person is drawn at true size, not a minimum dot', arcs.some(([x, y, rad]) => Math.abs(rad / k - 0.35) < 0.01));
 }
 process.exit(failed ? 1 : 0);
