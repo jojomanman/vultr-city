@@ -19,7 +19,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('traffic moves and stays upright', sim.cars.filter(c => c.brain).every(c => c.up > 0.9) && sim.cars.filter(c => c.brain && Math.abs(c.speed) > 2).length >= 5, sim.cars.filter(c => c.brain).map(c => c.speed.toFixed(1)).join(' '));
 }
 { // human on the pad: enter, throttle, steering sign, braking, handbrake skid, exit, jump
-  const sim = await createSim(RAPIER); sim.mode = 'human';
+  const sim = await createSim(RAPIER); sim.mode = 'human'; sim.crime = () => {};   // controls only: no police turning up to ram the test car (test/police.test.mjs)
   const P = sim.player, c = sim.cars[4], pad = sim.pad;   // sedan parked on West Ave facing south
   const tap = () => { pad.enter = true; sim.step(); pad.enter = false; };
   for (const o of sim.cars) if (o !== c) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);
@@ -86,7 +86,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const sim = await createSim(RAPIER), P = sim.player;
   run(sim, 2);
   const d = sim.describe();
-  check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot' && d.weapon === 'pistol' && d.reach === 22 && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
+  check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 6 && d.state === 'on foot' && d.weapon === 'pistol' && d.reach === 22 && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
   P.hp = 5; const tough = sim.peds.find(p => p.state === 'walk'); tough.body.setTranslation({ x: P.x + 1, y: 0.2, z: P.z }, true); sim.step(); tough.state = 'fight'; tough.t = 0; tough.hp = 100;
   until(sim, 20, () => sim.stats.knocked > 0);
   check('player knocked out respawns at the hotel', sim.stats.knocked === 1 && P.hp === 100, `hp ${P.hp}`);
@@ -172,7 +172,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   }
 }
 { // people: head count, roles, talking pairs, shoppers, reactions
-  const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving'), role = r => sim.peds.filter(p => p.role === r);
+  const sim = await createSim(RAPIER), foot = () => sim.peds.filter(p => p.state !== 'driving' && !p.cop), role = r => sim.peds.filter(p => p.role === r);
   check('30 people on foot, in every role', foot().length === 30 && role('talker').length === 6 && role('shopper').length > 0 && role('late').length > 0 && role('sitter').length > 0 && role('diner').length > 0 && role('route').length > 0, ['talker', 'shopper', 'late', 'sitter', 'diner', 'route'].map(r => r + ' ' + role(r).length).join(', '));
   const pair = role('talker').slice(0, 2), at = pair.map(p => [p.x, p.z]);
   const shoppers = role('shopper'), stops = new Set(), resumed = new Set();

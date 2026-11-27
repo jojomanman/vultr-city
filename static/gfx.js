@@ -11,7 +11,7 @@ import { GTAOPass } from './vendor/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
 import { buildWorld } from './world.js';
-import { CURB, groundH } from './sim.js';
+import { CURB, groundH, ROAD_HW } from './sim.js';
 import { createActors } from './actors.js';
 
 export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-road pass size relative to the frame
@@ -108,6 +108,18 @@ export async function createGfx(canvas, sim) {
   const barrels = sim.barrels.map(() => { const m = new THREE.Mesh(barrelGeo, barrelMat); m.castShadow = true; scene.add(m); return m; });
   const bombGeo = new THREE.SphereGeometry(0.08, 10, 8), bombMat = new THREE.MeshStandardMaterial({ color: 0x2c3a22, roughness: 0.6, emissive: 0xff3010, emissiveIntensity: 0.6 });
   const bombs = Array.from({ length: 6 }, () => { const m = new THREE.Mesh(bombGeo, bombMat); scene.add(m); return m; });
+  /* The police the player can see coming: a helicopter with a searchlight on its light point, spike strips, and a
+     red-blue flash over the nearest police car on duty (one light, so a chase costs one light, not one per car). */
+  const dark = new THREE.MeshStandardMaterial({ color: 0x1c2330, roughness: 0.5, metalness: 0.4 }), spikeMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ad, roughness: 0.4, metalness: 0.8 });
+  const helis = sim.helis.map(() => {
+    const g = new THREE.Group(), rotor = new THREE.Mesh(new THREE.BoxGeometry(9, 0.05, 0.3), dark);
+    g.add(new THREE.Mesh(new THREE.CapsuleGeometry(0.9, 2.4, 4, 10).rotateX(Math.PI / 2), dark), new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.4, 4).translate(0, 0.2, -3.2), dark));
+    rotor.position.y = 1.15; g.add(rotor);
+    const light = new THREE.SpotLight(0xe8f0ff, 9000, 70, 0.2, 0.5, 1.6); g.add(light); scene.add(light.target, g); g.visible = false;
+    return { g, rotor, light };
+  });
+  const spikes = Array.from({ length: 4 }, () => { const m = new THREE.Mesh(new THREE.BoxGeometry(ROAD_HW * 2 * 0.85, 0.06, 0.5), spikeMat); m.visible = false; scene.add(m); return m; });
+  const siren = new THREE.PointLight(0xff2030, 0, 18, 2); scene.add(siren);
   // Breakables: a mesh per prop that still stands, a fixed pool for debris, a water column per hydrant. The sim owns all state.
   const wood = new THREE.MeshStandardMaterial({ color: 0x5a4029, roughness: 0.9 }), glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.9, side: THREE.DoubleSide, depthWrite: false });
   const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xc8281e, roughness: 0.5, metalness: 0.4 }), poleMat = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.8 });
@@ -221,6 +233,16 @@ export async function createGfx(canvas, sim) {
     barrels.forEach((m, i) => { const b = sim.barrels[i]; m.visible = !b.gone; if (!b.gone) { m.position.copy(b.body.translation()); m.quaternion.copy(b.body.rotation()); } });
     propViewsStep();
     bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) m.position.set(b.x, b.y, b.z); });
+    helis.forEach((v, i) => {
+      const h = sim.helis[i]; v.g.visible = h.on;
+      if (!h.on) { v.light.intensity = 0; return; }
+      v.g.position.set(h.x, h.y, h.z); v.g.rotation.y = h.h; v.rotor.rotation.y += dt * 40;
+      v.light.intensity = 9000; v.light.target.position.set(h.lx, 0, h.lz);
+    });
+    spikes.forEach((m, i) => { const s = sim.spikes[i]; m.visible = !!s; if (s) { m.position.set(s.x, 0.03, s.z); m.rotation.y = s.h; } });
+    const cop = sim.cars.filter(c => c.police && !c.off && c.driver?.cop).sort((a, b) => Math.hypot(a.x - focus.x, a.z - focus.z) - Math.hypot(b.x - focus.x, b.z - focus.z))[0];
+    siren.intensity = cop ? 220 : 0;
+    if (cop) { siren.position.set(cop.x, cop.y + 1.6, cop.z); siren.color.setHex(Math.floor(time * 6) % 2 ? 0xff2030 : 0x2050ff); }
     for (const c of sim.cars) {
       const s = Math.sin(c.h), k = Math.cos(c.h), sp = Math.hypot(c.vx, c.vz);
       if (c.skid > 0.35 && sp > 4 && Math.random() < c.skid) for (const side of [1, -1])

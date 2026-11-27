@@ -182,6 +182,12 @@ export function createEgo(sim) {
       ctx.strokeStyle = '#7dff9a'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ex, ey, 7, 0, 7); ctx.stroke();
       ctx.fillStyle = '#7dff9a'; ctx.fillText(`${g.key} ${Math.round(ego.dist)} m`, Math.min(ex + 10, x0 + W - 90), ey + 4);
     }
+    const w = sim.player.wanted;   // the police (police.js): search area, red while they see you; cars, cops and the helicopter's light in blue
+    if (w?.stars) { const [x, y] = to(w.x, w.z); ctx.strokeStyle = w.seen ? '#ff3b4a' : '#4d7cff'; ctx.fillStyle = w.seen ? 'rgba(255,59,74,0.14)' : 'rgba(77,124,255,0.14)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, w.r * k, 0, 7); ctx.fill(); ctx.stroke(); }
+    ctx.fillStyle = '#4d7cff'; ctx.strokeStyle = '#4d7cff';
+    for (const c of sim.cars) if (c.police && !c.off) { const [x, y] = to(c.x, c.z); ctx.fillRect(x - 4, y - 4, 8, 8); }
+    for (const p of sim.cops) if (p.state !== 'off' && p.state !== 'driving') { const [x, y] = to(p.x, p.z); ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 7); ctx.fill(); }
+    for (const h of sim.helis) if (h.on) { const [x, y] = to(h.lx, h.lz); ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.stroke(); }
     if (B.c) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(cx - B.c.T.hx * k, cy - B.c.T.hz * k, 2 * B.c.T.hx * k, 2 * B.c.T.hz * k); }
     ctx.fillStyle = '#ff2d95'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.moveTo(cx, cy - 8); ctx.lineTo(cx - 5.5, cy + 6); ctx.lineTo(cx + 5.5, cy + 6); ctx.closePath(); ctx.fill(); ctx.stroke();

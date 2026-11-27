@@ -21,6 +21,9 @@
   #tally { color: var(--dim); } #tally b { color: var(--ink); }
   #online:not(:empty) { font-weight: 600; margin-bottom: 4px; } #online:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #3ddc84; }
   #mini { display: block; width: 180px; height: 180px; margin-top: 8px; border-radius: 10px; }
+  #stars { font-size: 20px; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.18); height: 24px; } #stars b { color: #ffd166; font-weight: 400; }
+  #stars.seen b { animation: seen 0.5s steps(1) infinite; } @keyframes seen { 50% { color: #4d7cff; } }
+  #stars small { font-size: 11px; letter-spacing: 0; color: var(--dim); margin-left: 6px; }
   #speed { font-size: 22px; font-weight: 700; } #speed small { font-size: 11px; color: var(--dim); font-weight: 400; }
   #ai { right: 18px; top: 18px; width: 348px; max-height: calc(100% - 36px); overflow: hidden; }
   #ai h1 { margin: 0 0 2px; font-size: 15px; font-weight: 700; } #ai h1 span { color: var(--cyan); }
@@ -55,7 +58,7 @@
   #pads button[data-b=shoot] { background: var(--pink); border-color: var(--pink); } #pads button:active { background: var(--cyan); color: #07080c; }
   body.touch #bar { left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom)); }
   @media (max-width: 900px), (max-height: 500px) {
-    #stats { left: 8px; top: 8px; min-width: 0; padding: 6px 10px; } #cash { font-size: 18px; } #speed { font-size: 14px; } #hp { margin: 3px 0 4px; } #tally { font-size: 11px; } #mini { width: 110px; height: 110px; }
+    #stats { left: 8px; top: 8px; min-width: 0; padding: 6px 10px; } #cash { font-size: 18px; } #speed { font-size: 14px; } #hp { margin: 3px 0 4px; } #tally { font-size: 11px; } #mini { width: 110px; height: 110px; } #stars { font-size: 14px; height: 18px; }
     #ai { right: 8px; top: 8px; width: auto; max-width: 52%; padding: 6px 10px; } #ai > :not(h1) { display: none; } #ai h1 { margin: 0; font-size: 12px; }
     #keys { display: none !important; } body.touch #bar { left: 8px; top: 96px; transform: none; bottom: auto; padding: 4px 6px; } #bar #model, #fps { display: none; } #bar button, #bar select { padding: 5px 8px; font-size: 11px; }
     @media (max-width: 500px) { #ai { left: 8px; right: auto; top: 138px; max-width: none; } }   /* a portrait phone: beside the stats it would cover them */
@@ -70,6 +73,7 @@
 <div class="card" id="stats">
   <div id="online"></div>
   <div id="cash">$0</div>
+  <div id="stars" aria-label="Wanted level"></div>
   <div id="hp"><i style="width:100%"></i></div>
   <div id="speed"></div>
   <div id="tally"></div>
