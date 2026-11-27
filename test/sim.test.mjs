@@ -91,6 +91,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
   const tTurn = until(sim, 60, () => sim.act.status !== 'running');
   check('goal behind on the same street: turns round and sells', sim.act.status === 'done' && sim.cash > 0 && tTurn < 30, `${tTurn.toFixed(1)} s ${sim.act.why}`);
+  const next = sim.cars.find(c => !c.driver), cash1 = sim.cash;
+  sim.setAction({ action: 'enter_vehicle', target: next.id }); until(sim, 90, () => sim.act.status !== 'running');
+  next.body.setTranslation({ x: -33, y: next.y + 0.1, z: -41.8 }, true); next.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true); next.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  run(sim, 0.5);
+  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
+  const tNear = until(sim, 60, () => sim.act.status !== 'running');
+  check('parked at the kerb by the chop shop: sells there, no lap', sim.act.status === 'done' && sim.cash > cash1 && tNear < 15, `${tNear.toFixed(1)} s ${sim.act.why}`);
 }
 { // soak: 3 minutes of traffic and pedestrians, nothing explodes
   const sim = await createSim(RAPIER, { seed: 11 }); const t0 = performance.now();

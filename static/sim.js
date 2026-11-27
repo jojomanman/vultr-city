@@ -425,6 +425,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     return true;
   }
   function planRoute(c, goal) {   // lanes from where the car is to the goal's road point, never reversing at a node
+    if (hyp(goal.x - c.x, goal.z - c.z) < 14) return [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }];   // as good as there: no lanes (a car parked by the goal was sent round the block)
     let best = null;
     for (const [a, b] of [...EDGES, ...EDGES.map(e => [e[1], e[0]])]) {
       const l = lane(a, b), k = clamp(((c.x - l.s.x) * l.dx + (c.z - l.s.z) * l.dz), 0, l.len), px = l.s.x + l.dx * k, pz = l.s.z + l.dz * k;
