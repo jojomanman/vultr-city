@@ -5,6 +5,7 @@
    ground with real curbs. Conventions: metres, y up, +z south (the sea), heading h faces (sin h, cos h),
    a car's left side is local +x. */
 import { control as control0 } from './controller0.js';
+import { createToys, SLOTS } from './toys.js';
 
 export const ROAD_HW = 7.5, CURB = 0.13, LANE = 1.9, RAIL_Z = 61.8;
 export const NODES = [[-84, -48], [0, -48], [84, -48], [-84, 48], [0, 48], [84, 48]];
@@ -127,7 +128,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], players: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, mode: 'ai', feed: [],
-    stats: { broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
+    stats: { stunts: 0, broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
 
   // ---- static world -------------------------------------------------------------------------------------
   {
@@ -158,7 +159,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   };
   /* Any number of players share the city (the multiplayer server runs this same file in node). Each has a pad;
      sim.player and sim.pad are the local one: the only one in a single-player page, absent on a server. */
-  const REST = { mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false };   // mx/mz = move stick (world axes), look = aim stick, the rest are pedals, wheel and buttons
+  const REST = { mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false, det: false, pick: '' };   // mx/mz = move stick (world axes), look = aim stick, pick = a weapon wheel slot, the rest are pedals, wheel and buttons
   const NOBODY = { x: 1e4, z: 1e4, state: 'idle', hp: 100, cash: 0 }, everyone = () => [...sim.peds, ...sim.players];
   const nearP = o => sim.players.reduce((b, q) => hyp(q.x - o.x, q.z - o.z) < hyp(b.x - o.x, b.z - o.z) ? q : b, NOBODY);   // the player a person or car reacts to
   const say = text => { sim.feed.push({ t: sim.time, text }); if (sim.feed.length > 30) sim.feed.shift(); };
@@ -448,9 +449,18 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       return;
     }
   }
-  const GUNS = { pistol: { range: 22, damage: 34, every: 0.45, recoil: 0.05 }, rifle: { range: 45, damage: 20, every: 0.12, recoil: 0.025 } };   // pistol: two or three rounds put a person down
-  function fire(P) {   // a straight ray along the aim: no lock-on, a miss is a miss, and every round kicks the aim
-    const G = GUNS[P.weapon], sh = Math.sin(P.aim), ch = Math.cos(P.aim);
+  const GUNS = {   // pistol: two or three rounds put a person down; ammo = rounds a pickup gives, none = never runs out
+    pistol: { range: 22, damage: 34, every: 0.45, recoil: 0.05 }, shotgun: { range: 13, damage: 16, every: 0.85, recoil: 0.07, pellets: 8, spread: 0.08, ammo: 16 },
+    smg: { range: 26, damage: 11, every: 0.07, recoil: 0.045, ammo: 150 }, rifle: { range: 45, damage: 20, every: 0.12, recoil: 0.025 },
+    rocket: { range: 60, every: 1.3, recoil: 0.02, ammo: 5, rocket: true } };
+  function fire(P) {   // straight rays along the aim (a shotgun fans out eight): no lock-on, a miss is a miss, and every round kicks the aim
+    const G = GUNS[P.weapon];
+    if (G.rocket) toys.rocket(P); else for (let i = 0; i < (G.pellets || 1); i++) ray(P, G, P.aim + (G.spread ? (rnd() - 0.5) * 2 * G.spread : 0));
+    sim.stats.shots++; P.gunCd = G.every; P.aim += (rnd() - 0.5) * 2 * G.recoil;
+    if (G.ammo && --P.ammo[P.weapon] <= 0) { P.guns.delete(P.weapon); P.weapon = 'pistol'; }
+  }
+  function ray(P, G, a) {
+    const sh = Math.sin(a), ch = Math.cos(a);
     let reach = G.range, hit = null;
     for (let i = 1; i < reach; i++) if (blocked(P.x + sh * i, P.z + ch * i, 0.1)) reach = i;
     for (const o of sim.peds) {
@@ -464,9 +474,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       reach = along; hit = null; b.fuse = 0;
     }
     reach = shootProps(P, sh, ch, reach);
-    sim.stats.shots++; P.gunCd = G.every; P.aim += (rnd() - 0.5) * 2 * G.recoil;
     sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach });
-    if (!hit) return;
+    if (!hit || hit.rag) return;
     hit.hp -= G.damage; hit.lastHit = sim.time;
     if (hit.hp <= 0) { knock(hit, sh * 4, 1.2, ch * 4, 1.3); knockedOut(hit, P); } else { hit.state = 'stagger'; hit.t = 0; hit.strike = null; hit.push = { x: sh * 1.5, z: ch * 1.5 }; }
     provoke(hit);
@@ -500,7 +509,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   }
   // ---- things that blow up: grenades, fuel barrels, burning cars ----------------------------------------------
   const POUCH = 6, REFILL_S = 5;   // a player's grenades come back one every 5 s up to the six they start with (a crate can still add up to 9)
-  const BLAST = { grenade: 7, barrel: 8, car: 9 };   // radius, m
+  const BLAST = { grenade: 7, barrel: 8, car: 9, rocket: 7, sticky: 6 };   // radius, m
   /* One explosion: people inside the radius are thrown as ragdolls, cars are shoved and damaged, and barrels
      inside it go off a moment later. A car damaged to a wreck burns and then explodes itself: that is the chain. */
   function explode(x, y, z, R0) {
@@ -730,7 +739,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     P.aim = wrap(P.aim + clamp(u.look || 0, -1, 1) * 3.5 * DT);
     if (P.car) {
       if (enter) return exitCar(P);
-      drive(P.car, u);
+      drive(P.car, u); toys.carPad(P, u);
+      if (u.det && !P.dets) toys.detonate(P);
+      P.dets = u.det;
       const shop = PLACES[0].road;
       if (P.car.stolen && hyp(P.car.x - shop[0], P.car.z - shop[1]) < 9 && Math.abs(P.car.speed) < 1.5) deliver(P.car);
       return;
@@ -743,10 +754,14 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const tilt = hyp(u.mx, u.mz);   // a light tilt turns on the spot, a full one walks
     if (tilt > 0.3) { P.v = u.run ? 5.2 : 2.3; move(P, P.x + u.mx * 4, P.z + u.mz * 4, P.v); } else { halt(P); P.v = 0; if (tilt > 0.02) face(P, P.x + u.mx, P.z + u.mz); }
     if (u.jump && P.y - groundH(P.x, P.z) < 0.06 && !(P.air > 0)) { const v = P.body.linvel(); P.body.setLinvel({ x: v.x, y: 4.3, z: v.z }, true); P.air = 0.55; }
-    if (u.swap && !P.swapped) { P.weapon = P.weapon === 'pistol' ? 'rifle' : P.weapon ? null : 'pistol'; P.gunCd = 0.2; }
-    P.swapped = u.swap; P.gunCd -= DT;
-    if (u.throw && !P.threw && P.grenades > 0) toss(P);
-    P.threw = u.throw;
+    if (u.swap && !P.swapped) { const own = [null, ...SLOTS.filter(w => P.guns.has(w))]; P.weapon = own[(own.indexOf(P.weapon) + 1) % own.length]; P.gunCd = 0.2; }
+    if (u.pick !== P.picked && SLOTS.includes(u.pick)) {   // the wheel: a gun you carry goes in the hand, a throwable becomes what G throws
+      if (u.pick === 'fists') P.weapon = null; else if (P.guns.has(u.pick)) { P.weapon = u.pick; P.gunCd = 0.2; } else if (u.pick === 'grenade' || u.pick === 'sticky') P.throwable = u.pick;
+    }
+    P.picked = u.pick; P.swapped = u.swap; P.gunCd -= DT;
+    if (u.throw && !P.threw) { if (P.throwable === 'sticky' && P.stickies > 0) toys.stick(P); else if (P.grenades > 0) toss(P); }
+    if (u.det && !P.dets) toys.detonate(P);
+    P.threw = u.throw; P.dets = u.det;
     if (u.shoot && P.weapon) { P.h = P.aim; if (P.gunCd <= 0) fire(P); }
     else if (u.punch) startStrike(P, 'punch');
     else if (u.kick) startStrike(P, 'kick');
@@ -812,7 +827,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const old = sim.players.find(q => q.id === id), k = sim.players.length, a = slot * 2.4, r = 6 + slot % 8;   // the shared city drops you in a ring round the plaza fountain, where everyone else lands too
     if (old) return old;
     const q = solo ? makePed(-88 + (k % 6) * 1.6, 30 - Math.floor(k / 6 % 8) * 1.6, true, id) : makePed(map.fountain.x + Math.sin(a) * r, map.fountain.z + Math.cos(a) * r, true, id);
-    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0 });
+    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0, guns: new Set(['pistol', 'rifle']), ammo: {}, stickies: 0, throwable: 'grenade', score: 0 });
     sim.players.push(q);
     return q;
   };
@@ -857,6 +872,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* The toys: two bikes by the hotel side street where players walk out, a speedboat beside the pier, a helicopter on the plaza. */
   for (const [type, x, z, h, color] of [['bike', -90.2, 24, 0, 'red'], ['bike', -77.8, 20, Math.PI, 'black'], ['boat', PIER.x1 + 2.6, RAIL_Z + 30, 0, 'white'], ['heli', 24, 26, 0, 'blue']])
     makeCar(type, x, z, h, color).home = [x, z, h];
+  makeCar('sport', -79.4, 46, Math.PI, 'orange').toy = 'rocket';   // parked by the spawn: fire boosts it, punch hops it (toys.js)
+  const toys = createToys(sim, R, { world, rnd, DT, explode, knock, blocked, groundH, local, say, hyp, everyone, provoke, GUNS, BLAST,
+    groups: grp(G_WORLD, 0xffff), ragGroups: grp(G_RAG, G_WORLD | G_CAR) });
+  sim.toys = toys;   // the wire carries toys.write/read (world) and writePlayer/readPlayer (inside each player record)
   for (const c of sim.cars) if (!c.brain) drive(c, { handbrake: true });
   // fuel barrels in threes on the pavement edge, where traffic, parked cars and passers-by are all in reach
   for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]])
@@ -1026,6 +1045,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         break;
       }
     }
+    toys.step();
     hear();
   };
 

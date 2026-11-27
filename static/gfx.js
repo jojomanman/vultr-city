@@ -13,6 +13,7 @@ import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
 import { buildWorld } from './world.js';
 import { CURB, groundH } from './sim.js';
 import { createActors } from './actors.js';
+import { toyViews } from './toysview.js';
 
 export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-road pass size relative to the frame
   low: { scale: 0.75, shadow: 0, mirror: 0, ao: false, msaa: 0 },
@@ -95,7 +96,7 @@ export async function createGfx(canvas, sim) {
 
   const U = { refl: { value: null }, reflM: { value: new THREE.Matrix4() }, wet: { value: 1 } };
   const world = buildWorld(scene, sim.map, U), actors = await createActors(scene, sim, world.glow);
-  const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false);
+  const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false), toys = toyViews(scene, sim, sparks, smoke);
   const debris = Array.from({ length: 12 }, () => {   // torn-off car parts, drawn only: they never block anything
     const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.35, clearcoat: 1 }));
     m.castShadow = true; m.visible = false; m.age = 0; m.v = new THREE.Vector3(); m.w = new THREE.Vector3(); scene.add(m); return m;
@@ -221,6 +222,7 @@ export async function createGfx(canvas, sim) {
     barrels.forEach((m, i) => { const b = sim.barrels[i]; m.visible = !b.gone; if (!b.gone) { m.position.copy(b.body.translation()); m.quaternion.copy(b.body.rotation()); } });
     propViewsStep();
     bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) m.position.set(b.x, b.y, b.z); });
+    toys(dt, time);
     for (const c of sim.cars) {
       const s = Math.sin(c.h), k = Math.cos(c.h), sp = Math.hypot(c.vx, c.vz);
       if (c.skid > 0.35 && sp > 4 && Math.random() < c.skid) for (const side of [1, -1])

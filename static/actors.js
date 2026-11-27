@@ -209,7 +209,7 @@ const HAIR_TINT = [0x2a1d14, 0x0e0c0b, 0x5a3a22, 0x8a6a3c, 0x6b6b6e, 0x7a2d16], 
 const TOPS = [0xe9e6df, 0x1c1d21, 0x9a1f24, 0x1f3f7a, 0x2f5d3a, 0xc9a227, 0x6d6f76, 0x5b2a6e, 0xd0683a, 0x2b6f78], LEGS = [0x2a3a5e, 0x1b1d24, 0x4a5a7a, 0x6a6254, 0x33343a, 0x7a684a];
 const kit = {};   // 'male' | 'female' -> { scene, clips, skins: [dark, light] }
 const rig = new GLTFLoader();
-const GUN = { pistol: [0.19, 0.036], rifle: [0.78, 0.05] };   // barrel length, height
+const GUN = { pistol: [0.19, 0.036], rifle: [0.78, 0.05], shotgun: [0.7, 0.055], smg: [0.34, 0.06], rocket: [1.05, 0.13] };   // barrel length, height
 const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.6 });
 /* A box gun gripped in the right hand, fixed to the hand bone: the bone's +Y runs out along the fingers (the barrel), -Z is the
    little-finger side (the grip), -X the palm. It moves only as the hand moves; the arms are what aim it (the Aim_Top layer in pedView). */
@@ -217,6 +217,9 @@ function gunMesh(kind) {
   const [l, h] = GUN[kind], g = new THREE.Group(), box = (x, y, z, px, py, pz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), gunMat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); };
   box(0.03, l, h, 0, l / 2 - 0.05, 0.045);   // slide and barrel, over the fist
   box(0.028, 0.045, 0.11, 0, 0, -0.02);      // grip, through the fist
+  if (kind === 'shotgun') box(0.034, 0.26, 0.08, 0, -0.18, 0.03);   // stock
+  if (kind === 'smg') box(0.026, 0.05, 0.16, 0, 0.1, -0.05);   // long magazine
+  if (kind === 'rocket') box(0.05, 0.12, 0.07, 0, 0.2, -0.06);   // front grip under the tube
   if (kind === 'rifle') { box(0.03, 0.24, 0.07, 0, -0.17, 0.035); box(0.026, 0.05, 0.14, 0, 0.17, -0.035); }   // stock, magazine
   g.position.set(-0.03, 0.075, 0);
   return g;
