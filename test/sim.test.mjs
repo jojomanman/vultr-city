@@ -251,7 +251,7 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const P = sim.player, c = sim.cars[4], pad = sim.pad, tap = () => { pad.enter = true; sim.step(); pad.enter = false; };
   for (const o of sim.cars) if (o !== c) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);
   P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true); sim.step(); tap(); run(sim, 2);
-  c.body.setTranslation({ x: -82, y: c.y, z: -40 }, true); pad.throttle = 1; run(sim, 3.5); pad.throttle = 0;
+  c.body.setTranslation({ x: sqx(-82), y: c.y, z: sqz(-40) }, true); pad.throttle = 1; run(sim, 3.5); pad.throttle = 0;
   const v0 = c.speed; let bail = null; tap(); for (const e of sim.events) if (e.type === 'bail') bail = e; run(sim, 0.5);
   check('bail out at speed: out, tumbling, car rolls on', v0 > 10 && !P.car && !c.driver && !!P.rag && bail && c.speed > 5, `v ${v0.toFixed(1)} -> car ${c.speed.toFixed(1)} m/s, rag ${!!P.rag}`);
   c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: 0.38, z: 0, w: 0.925 }, true); c.body.setLinvel({ x: 9, y: 0, z: 22 }, true); c.damage = 0; c.fire = null;
