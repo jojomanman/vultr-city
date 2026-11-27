@@ -5,11 +5,10 @@
    needs nothing new on the wire beyond the honk and siren events. Volume and mute live in localStorage.
    The car you drive is not placed: its engine (two detuned saws through a low-pass that opens with the throttle, revs
    through four gears) and the tyre squeal of skidding cars play straight to the ears.
-   Music is the one thing not synthesised (Jonas and Julius, 27 Nov: two SoundCloud tracks, the second for police chases).
-   SoundCloud's own player streams them in two off-screen iframes driven through its Widget API, loaded on the first
+   Music is the one thing not synthesised (Jonas and Julius, 27 Nov: one SoundCloud track; Jonas 22:44
+   "Only play the track that plays with no stars" dropped the chase track). SoundCloud's own player streams it in an off-screen iframe driven through its Widget API, loaded on the first
    gesture, so no audio file is downloaded or hosted here; if SoundCloud is unreachable the city just has no music. */
-const SC = 'https://w.soundcloud.com/player/', XFADE = 2.5, CALM_AFTER = 8000;   // s an equal-power crossfade takes; ms of calm before the chase track lets go
-const TRACKS = { calm: ['bacsozoltan/plastic-boy-twixt', 70], chase: ['stefan-m-120451633/li-kwan-point-zero-1994', 100] };   // path, widget volume at the default slider
+const SC = 'https://w.soundcloud.com/player/', TRACK = 'bacsozoltan/plastic-boy-twixt', CALM = 70, CHASE = 100, RISE = 2.5, CALM_AFTER = 8000;   // widget volume at the default slider, calm and in a chase; s the change takes; ms of calm before it drops back
 const NEAR = 6, FAR = 140, STEP_RANGE = 22, MAX_STEPPERS = 8;
 
 export function createSound(sim) {
@@ -30,43 +29,37 @@ export function createSound(sim) {
   };
   for (const e of ['keydown', 'pointerdown', 'touchstart']) addEventListener(e, () => { start(); boot(); }, { passive: true });
 
-  const decks = []; let tunes = localStorage.cityMusic !== '0', booted = false, gesture = false, chaseAt = -1e9, mix = 0;
+  let deck = null, tunes = localStorage.cityMusic !== '0', booted = false, gesture = false, chaseAt = -1e9, mix = 0;
   function boot() {   // called from a gesture, so the players may start; again when music or sound is switched back on
     gesture = true;
     if (booted || !tunes || vol.muted) return;
     booted = true;
     const api = document.createElement('script'); api.src = SC + 'api.js';
     api.onload = () => {
-      for (const [name, [path, top]] of Object.entries(TRACKS)) {
-        const f = document.createElement('iframe'), d = { chase: name === 'chase', top, sent: 0, ready: false };
-        Object.assign(f, { allow: 'autoplay', tabIndex: -1, ariaHidden: 'true', src: `${SC}?url=${encodeURIComponent('https://soundcloud.com/' + path)}&auto_play=false` });
-        f.style.cssText = 'position:fixed;left:-400px;top:0;width:300px;height:120px;border:0';
-        document.body.append(f);
-        d.w = window.SC.Widget(f);
-        d.w.bind(window.SC.Widget.Events.READY, () => { d.w.setVolume(0); d.ready = true; });
-        d.w.bind(window.SC.Widget.Events.FINISH, () => { d.w.seekTo(0); d.w.play(); });
-        decks.push(d);
-      }
+      const f = document.createElement('iframe'), d = { sent: 0, ready: false };
+      Object.assign(f, { allow: 'autoplay', tabIndex: -1, ariaHidden: 'true', src: `${SC}?url=${encodeURIComponent('https://soundcloud.com/' + TRACK)}&auto_play=false` });
+      f.style.cssText = 'position:fixed;left:-400px;top:0;width:300px;height:120px;border:0';
+      document.body.append(f);
+      d.w = window.SC.Widget(f);
+      d.w.bind(window.SC.Widget.Events.READY, () => { d.w.setVolume(0); d.ready = true; });
+      d.w.bind(window.SC.Widget.Events.FINISH, () => { d.w.seekTo(0); d.w.play(); });
+      deck = d;
     };
     document.head.append(api);
   }
-  /* Calm track at 70, the chase track at 100 while the police are on you (three stars, or any stars with a cop looking
-     at you). The chase starts at once and ends only after 8 s of calm, so a cop glancing away does not flip the music.
-     `mix` runs 0 (calm) to 1 (chase) in 2.5 s and the decks follow cos/sin of it, an equal-power crossfade: the sum stays
-     as loud as one track, with no dip in the middle. A deck is paused only once it is silent, so it resumes where it was. */
+  /* 70, rising to 100 while the police are on you (three stars, or any stars with a cop looking at you). The rise starts at
+     once and drops back only after 8 s of calm, so a cop glancing away does not pump the volume; `mix` runs 0 to 1 in
+     2.5 s. Paused only while silent (muted, music off), so it resumes where it was. */
   function music(dt) {
     const w = sim.player?.wanted, now = performance.now();
     if (w && (w.stars >= 3 || w.stars > 0 && w.seen)) chaseAt = now;
     const loud = tunes && !vol.muted ? Math.min(1, vol.level / 0.7) : 0;
-    mix = Math.max(0, Math.min(1, mix + (now - chaseAt < CALM_AFTER ? dt : -dt) / XFADE));
-    for (const d of decks) {
-      if (!d.ready) continue;
-      const v = Math.round(d.top * loud * (d.chase ? Math.sin(mix * Math.PI / 2) : Math.cos(mix * Math.PI / 2)));
-      if (v === d.sent) continue;
-      d.w.setVolume(v);
-      if (!d.sent) d.w.play(); else if (!v) d.w.pause();
-      d.sent = v;
-    }
+    mix = Math.max(0, Math.min(1, mix + (now - chaseAt < CALM_AFTER ? dt : -dt) / RISE));
+    const d = deck, v = Math.round((CALM + (CHASE - CALM) * mix) * loud);
+    if (!d?.ready || v === d.sent) return;
+    d.w.setVolume(v);
+    if (!d.sent) d.w.play(); else if (!v) d.w.pause();
+    d.sent = v;
   }
 
   const at = (x, y, z) => {
