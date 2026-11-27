@@ -279,7 +279,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000), events = []; last = now;
   if (sim.mode === 'human') input();
-  acc += dt;
+  acc += Math.abs(dt - DT) < 0.004 ? DT : dt;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
   for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
     sim.step(); events.push(...sim.events);
   }
