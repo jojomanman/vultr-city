@@ -142,7 +142,7 @@ export function createEgo(sim) {
       'near (id kind x right y ahead | dist side | state):', ...near].join('\n');
   };
 
-  /* Heading-up map at a fixed scale, the character at (cx, cy): true-size buildings, cars and people, distance rings,
+  /* Heading-up map at a fixed scale, the character at (cx, cy): true-size buildings, tree trunks, cars and people, distance rings,
      the own path of the last 10 s fading out, the goal with a dashed line and its distance, the next waypoints numbered. */
   ego.draw = (ctx, x0, y0, W, H, k = 3.2, labels = true) => {
     const B = body(), cx = x0 + W / 2, cy = y0 + H * 0.66, ch = Math.cos(B.h), sh = Math.sin(B.h);
@@ -156,6 +156,7 @@ export function createEgo(sim) {
       poly([[Math.min(ax, bx) - hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.max(az, bz) + hw], [Math.min(ax, bx) - hw, Math.max(az, bz) + hw]], '#2c3240');
     }
     for (const b of sim.map.buildings) box(b.x, b.z, 0, b.w / 2, b.d / 2, '#5a6378');
+    for (const t of [...sim.map.trees, ...sim.map.palms]) { const [x, y] = to(t.x, t.z); ctx.fillStyle = '#4f8a5a'; ctx.beginPath(); ctx.arc(x, y, Math.max(1.5, 0.4 * k), 0, 7); ctx.fill(); }   // trunks block a walk like a wall
     ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1; ctx.font = '600 10px system-ui, sans-serif'; ctx.textAlign = 'left';
     for (const r of [10, 25, 50]) { ctx.beginPath(); ctx.arc(cx, cy, r * k, 0, 7); ctx.stroke(); if (labels) ctx.fillText(`${r} m`, cx + 3, cy - r * k - 3); }
     for (const p of PLACES) { const [x, y] = to(p.x, p.z); ctx.fillStyle = '#22e6ff'; ctx.fillRect(x - 3, y - 3, 6, 6); if (labels) ctx.fillText(p.name, x + 5, y + 3); }
