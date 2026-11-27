@@ -836,7 +836,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* The world as the model gets it: what is near and what just happened. Directions are compass points matching
      the north-up map in its image; "clear" = nothing between you and them (a shot or a straight walk gets there). */
   // ---- the wire: the shared city as bytes -------------------------------------------------------------------
-  /* What the server sends 20 times a second and how a browser mirrors it. Binary, little endian, fixed records:
+  /* What the server sends 30 times a second and how a browser mirrors it. Binary, little endian, fixed records:
      positions in cm (int16), angles in 1/127 of a half turn (int8), so 25 players + 37 people + 14 cars is about 1 kB.
      Delta: a person, car or barrel whose record equals the one last sent is left out; `full` (once a second and
      whenever someone joins) sends all, so a client that missed snapshots is whole again within a second.

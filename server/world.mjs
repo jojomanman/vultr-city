@@ -1,6 +1,6 @@
 // The one shared city: the same sim.js the browser runs, stepped here at 60 Hz with every visitor as a player. app.py owns the
 // sockets and feeds this process one JSON message per line on stdin ({t:'join',id,name} {t:'leave',id} {t:'pad',id,name,pad}).
-// It prints lines for app.py to pass on: 20 times a second a snapshot (sim.snapshot's bytes as base64: the one line a slow
+// It prints lines for app.py to pass on: 30 times a second a snapshot (sim.snapshot's bytes as base64: the one line a slow
 // socket may skip), and as JSON, which every socket must get, {t:'roster'} when someone joins or leaves (who has which
 // slot, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. Nobody in the city = no
 // stepping. No sockets here: no npm dependency, and a crash of the world cannot take the web server with it (app.py restarts it).
@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline';
 import RAPIER from '../static/vendor/rapier.es.js';
 import { createSim, mulberry } from '../static/sim.js';
 
-const TICK = 1000 / 60, SNAP_EVERY = 3, FULL_EVERY = 60, MAX_PLAYERS = 64, IDLE_S = 30;
+const TICK = 1000 / 60, SNAP_EVERY = 2, FULL_EVERY = 60, MAX_PLAYERS = 64, IDLE_S = 30;
 await RAPIER.init();
 const sim = await createSim(RAPIER, { solo: false }), seen = new Map();
 sim.mode = 'human';
@@ -28,7 +28,7 @@ function on(m) {
   if (m.t === 'leave') { sim.leave(q.id); seen.delete(q.id); roster = true; }
   if (m.t === 'pad' && m.pad && typeof m.pad === 'object') for (const k in q.pad) if (typeof m.pad[k] === typeof q.pad[k]) q.pad[k] = typeof m.pad[k] === 'number' ? Math.max(-1, Math.min(1, m.pad[k])) : m.pad[k];
 }
-/* One 60 Hz step; every third returns what to send: { text: JSON lines for everyone, snap: the snapshot's bytes }. */
+/* One 60 Hz step; every second one returns what to send: { text: JSON lines for everyone, snap: the snapshot's bytes }. */
 function tick() {
   sim.step(); for (const e of sim.events) if (e.type !== 'steal' && e.type !== 'cash') events.push(r2(e.car ? { ...e, car: sim.cars.indexOf(e.car) } : e));
   if (++n % SNAP_EVERY) return null;
@@ -55,7 +55,7 @@ if (process.argv[2] === 'load') {
     const wall = performance.now() - t0, used = process.cpuUsage(cpu), ms = q => +cost.sort((a, b) => a - b)[Math.floor(cost.length * q)].toFixed(2);
     console.log(JSON.stringify({ ...(mins ? { minute: ++min } : {}), players: sim.players.length, peds: sim.peds.length, cars: sim.cars.length, driving: sim.players.filter(p => p.state === 'driving').length,
       tick_ms: { p50: ms(0.5), p95: ms(0.95), p99: ms(0.99), max: ms(0.9999) }, budget_ms: +TICK.toFixed(2), ticks_per_s: +(cost.length / wall * 1000).toFixed(1), cpu_pct: Math.round((used.user + used.system) / 10 / wall),
-      snap_kb: +(bytes / snaps / 1024).toFixed(1), out_mbit_at_20hz: +(bytes / snaps * 20 * N * 8 / 1e6).toFixed(1), rss_mb: Math.round(process.memoryUsage().rss / 2 ** 20) }));
+      snap_kb: +(bytes / snaps / 1024).toFixed(1), out_mbit: +(bytes / snaps * 60 / SNAP_EVERY * N * 8 / 1e6).toFixed(1), rss_mb: Math.round(process.memoryUsage().rss / 2 ** 20) }));
     cost = []; bytes = snaps = 0; t0 = performance.now(); cpu = process.cpuUsage();
     if (min >= mins) process.exit(0);
   };

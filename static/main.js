@@ -15,9 +15,10 @@ await RAPIER.init();
 // ---- the shared city ----
 /* Everyone who opens the page is in one world, stepped on the server (server/world.mjs). This page mirrors it: the same
    sim built from the same seed, never stepped. Snapshots land in sim.apply, and each frame sim.blend draws the city one
-   snapshot interval in the past, between the last two, so motion stays smooth whatever the network does. The pad goes
-   up when it changes. `?solo=1`, or no roster from the socket within 5 s, gives a private city stepped right here. */
-const NET_DELAY = 0.05, net = { ws: null, id: sessionStorage.cityId || '', on: false, sim: null, roster: null, off: Infinity, t0: 0, t1: 0, events: [], sent: '', sentAt: 0 };
+   snapshot interval in the past, between the last two (and up to one interval ahead of the last when the next is
+   late), so motion stays smooth on an uneven network. The pad goes up when it changes. `?solo=1`, or no roster from
+   the socket within 5 s, gives a private city stepped right here. */
+const net = { ws: null, id: sessionStorage.cityId || '', on: false, sim: null, roster: null, off: Infinity, t0: 0, t1: 0, events: [], sent: '', sentAt: 0 };
 function dial(first = () => {}) {
   const ws = net.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws?id=${net.id}&name=${encodeURIComponent(params.get('name') || '')}`);
   ws.binaryType = 'arraybuffer';
@@ -333,7 +334,7 @@ function frame(now) {
   if (sim.mode === 'human') input();
   if (net.sim) {
     tell(now); events.push(...net.events.splice(0));
-    sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - NET_DELAY - net.t0) / (net.t1 - net.t0))) : 1, dt);
+    sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - net.t1) / (net.t1 - net.t0))) : 1, dt);
   } else {
     acc += Math.abs(dt - DT) < 0.004 ? DT : dt;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
     for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
