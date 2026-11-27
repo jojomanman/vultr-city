@@ -1,6 +1,6 @@
 /* Cars and people as meshes, posed every frame from the sim's bodies.
-   Cars are procedural: no realistic open-licence car set fits our physics boxes, so the bodies are lofted from each
-   type's own dimensions (the mesh is exactly what the collider is). People are CC0 rigged glTF (see ASSETS.md),
+   Cars are Kenney's CC0 Car Kit glTF (see ASSETS.md), each fitted to its type's collider and repainted per car; the
+   wheels are the Kit's own, placed and spun by the sim's vehicle controller. People are CC0 rigged glTF (see ASSETS.md),
    cloned per ped and crossfaded between clips by sim state; knocked down, they hold the fall pose where the ragdoll lies. */
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
@@ -9,99 +9,96 @@ import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
 import { CAR_TYPES, mulberry } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-const pw = (v, e) => Math.sign(v) * Math.abs(v) ** e;
 const PAINT = { red: 0xa80f16, white: 0xdfe1e4, black: 0x0b0b0d, silver: 0x8d949b, blue: 0x12409a, yellow: 0xd9a60c, green: 0x195c33, orange: 0xd2581a, teal: 0x0f8080, purple: 0x52268f };
-// rear = [how many metres the tail takes to round off, how much of its height the tail keeps]: an SUV ends square, a coupe tapers
-const SHAPE = { sedan: { nose: 0.13, tail: 0.07, rake: [0.45, 0.4], rear: [0.3, 0.68] }, sport: { nose: 0.14, tail: 0.03, rake: [0.55, 0.72], rear: [0.35, 0.55] }, suv: { nose: 0.14, tail: 0.02, rake: [0.32, 0.12], rear: [0.16, 0.85] } };
-const FACE = 0.76;   // half-width of the flat bumper face, as a share of the body's
+const CAR_GLB = { sedan: 'sedan', sport: 'sedan-sports', suv: 'suv', police: 'police' };
+const isPolice = c => c.type === 'sedan' && +c.id.slice(3) % 4 === 0;
 
-/* The lower body: rings along the length, wheel arches cut into the sill line, ends closed to a rounded bumper. */
-function bodyGeometry(T, S) {
-  const N = 60, K = 20, pos = [], idx = [], [, , chz, zoff] = T.cabin, axle = T.r - T.clear - T.hy, ra = T.r + 0.085;
-  for (let i = 0; i <= N; i++) {
-    const z = T.hz * Math.sin((i / N - 0.5) * Math.PI), [rd, keep] = z > 0 ? [0.45, 0.5] : S.rear, round = Math.sqrt(1 - (1 - clamp((T.hz - Math.abs(z)) / rd, 0, 1)) ** 2);
-    const w = T.hx * (0.8 + 0.2 * round) * (1 - 0.05 * (z / T.hz) ** 2);
-    let top = T.hy - S.nose * ss(zoff + chz - 0.2, T.hz, z) - S.tail * ss(zoff - chz + 0.2, -T.hz, z), bot = -T.hy + 0.03;
-    for (const zw of [T.wb, -T.wb]) if (Math.abs(z - zw) < ra) bot = Math.max(bot, axle + Math.sqrt(ra * ra - (z - zw) ** 2));
-    top = Math.max(top, bot + 0.08);
-    top = -0.05 + (top + 0.05) * (keep + (1 - keep) * round); bot = -0.05 + (bot + 0.05) * (0.55 + 0.45 * round);
-    const mid = (top + bot) / 2;
-    for (let k = 0; k < K; k++) { const a = k / K * Math.PI * 2, sn = Math.sin(a); pos.push(w * pw(Math.cos(a), 0.42), sn > 0 ? mid + (top - mid) * sn ** 0.5 : mid - (mid - bot) * (-sn) ** 0.3, z); }
-  }
-  for (let i = 0; i < N; i++) for (let k = 0; k < K; k++) { const a = i * K + k, b = i * K + (k + 1) % K, c = a + K, d = b + K; idx.push(a, b, c, b, d, c); }
-  const cap = (ring, z, flip) => { const c = pos.length / 3; pos.push(0, -0.05, z); for (let k = 0; k < K; k++) idx.push(c, ring + (flip ? (k + 1) % K : k), ring + (flip ? k : (k + 1) % K)); };
-  cap(N * K, T.hz, false); cap(0, -T.hz, true);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  return g;
+/* The Kit paints every face from one cell of a shared colour atlas (16 columns x 4 rows of UV), so a face's cell says
+   what it is: row 1 is the body colour, which we repaint per car; the rest keep the atlas except glass and lamps.
+   Group order = material slot: 0 paint, 1 glass, 2 head lamp, 3 tail lamp, 4 atlas trim. */
+function roleOf(u, v, z, hz) {
+  const col = Math.floor(u * 16), row = Math.floor(v * 4);
+  if (row === 1) return 0;
+  if (row === 3 && col === 1) return 1;
+  if (row === 3 && col === 3) return 2;
+  if (row === 3 && col === 5 && z < -0.8 * hz) return 3;   // the police light bar uses the same red; only the rear face is a brake light
+  return 4;
 }
-/* The greenhouse: rings going up, leaning in. Group 0 is glass; group 1 is paint: the sill, the four corner
-   pillars and the roof, which is what makes it read as a car and not a glass dome. */
-function cabinGeometry(T, S) {
-  const K = 28, LV = [0, 0.05, 0.2, 0.4, 0.6, 0.78, 0.9, 0.97, 1], PILLAR = [3, 10, 17, 24], pos = [], glass = [], paint = [], [chx, chy, chz, zoff] = T.cabin, y0 = T.hy - 0.03;
-  for (const v of LV) {
-    const lean = v ** 1.4, w = chx * (1 - 0.17 * lean), zf = chz * (1 - S.rake[0] * lean), zr = chz * (1 - S.rake[1] * lean);
-    for (let k = 0; k < K; k++) { const a = k / K * Math.PI * 2, sn = Math.sin(a); pos.push(w * pw(Math.cos(a), 0.3), y0 + (2 * chy + 0.03) * (1 - (1 - v) ** 1.6), zoff + (sn > 0 ? zf : zr) * pw(sn, 0.3)); }
+/* One Kit model fitted to a sim type: the body stretched to the collider's length and width and to the cabin's
+   roof height, its wheel arches wherever that puts them, wheels scaled to the physics radius. */
+function fitCar(gltf, T) {
+  const root = gltf.scene, parts = [], wheels = {};
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    if (/^wheel-/.test(o.name)) wheels[o.name] = o;
+    else parts.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
+  });
+  const body = mergeGeometries(parts.map(g => g.toNonIndexed())), box = new THREE.Box3().setFromBufferAttribute(body.attributes.position);
+  const fl = wheels['wheel-front-left'], wy = fl.getWorldPosition(new THREE.Vector3()).y;
+  const sx = T.hx / box.max.x, sz = 2 * T.hz / (box.max.z - box.min.z), sy = (T.clear + 2 * T.hy + 2 * T.cabin[1]) / box.max.y;
+  const k = T.r / wy, y0 = T.r - T.clear - T.hy - wy * sy;
+  body.translate(0, 0, -(box.max.z + box.min.z) / 2).scale(sx, sy, sz).translate(0, y0, 0);
+  const pos = body.attributes.position, uv = body.attributes.uv, tris = [[], [], [], [], []];
+  for (let t = 0; t < pos.count; t += 3) {
+    const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3, v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
+    tris[roleOf(u, v, (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3, T.hz)].push(t);
   }
-  const L = LV.length - 1;
-  for (let j = 0; j < L; j++) for (let k = 0; k < K; k++) { const a = j * K + k, b = j * K + (k + 1) % K, c = a + K, d = b + K; (j >= 1 && j <= 4 && !PILLAR.includes(k) ? glass : paint).push(a, c, b, b, c, d); }
-  const c = pos.length / 3; pos.push(0, y0 + 2 * chy + 0.05, zoff);
-  for (let k = 0; k < K; k++) paint.push(c, L * K + (k + 1) % K, L * K + k);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex([...glass, ...paint]); g.computeVertexNormals();
-  g.addGroup(0, glass.length, 0); g.addGroup(glass.length, paint.length, 1);
-  return g;
-}
-function wheelGeometry(r) {
-  const w = 0.115, tire = new THREE.LatheGeometry([[r - 0.11, -w], [r - 0.025, -w], [r, -w + 0.035], [r, w - 0.035], [r - 0.025, w], [r - 0.11, w]].map(p => new THREE.Vector2(...p)), 28);
-  const rim = [new THREE.CylinderGeometry(r - 0.105, r - 0.105, 0.17, 24), new THREE.CylinderGeometry(0.06, 0.06, 0.25, 12)];
-  for (let k = 0; k < 5; k++) rim.push(new THREE.BoxGeometry(0.055, 0.24, (r - 0.11) * 2).rotateY(k * Math.PI / 5));
-  return mergeGeometries([tire, mergeGeometries(rim)], true).rotateZ(Math.PI / 2);
+  const P = [], UV = [], geo = new THREE.BufferGeometry();
+  let start = 0;
+  tris.forEach((list, m) => {
+    for (const t of list) for (let i = t; i < t + 3; i++) { P.push(pos.getX(i), pos.getY(i), pos.getZ(i)); UV.push(uv.getX(i), uv.getY(i)); }
+    geo.addGroup(start, list.length * 3, m); start += list.length * 3;
+  });
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2)); geo.computeVertexNormals();
+  // sim wheel order: (+x,+z) (-x,+z) (+x,-z) (-x,-z); the Kit's left is +x and its nose +z, like ours
+  const wheel = ['front-left', 'front-right', 'back-left', 'back-right'].map(n => {
+    const w = wheels['wheel-' + n], p = w.getWorldPosition(new THREE.Vector3());
+    return { geo: w.geometry.clone().scale(k, k, k), x: p.x * sx, z: (p.z - (box.max.z + box.min.z) / 2) * sz };
+  });
+  return { body: geo, wheel, atlas: fl.material.map };
 }
 
 const MAT = {
-  glass: new THREE.MeshPhysicalMaterial({ color: 0x05080b, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.5 }),
-  rubber: new THREE.MeshStandardMaterial({ color: 0x0a0a0b, roughness: 0.85, side: THREE.DoubleSide }),
-  alloy: new THREE.MeshStandardMaterial({ color: 0x9ea3a8, roughness: 0.25, metalness: 1 }),
-  dark: new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.6, metalness: 0.3 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: 0x05080b, roughness: 0.03, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.5, transparent: true, opacity: 0.9 }),
   head: new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff1d8).multiplyScalar(7) }),
   headOff: new THREE.MeshStandardMaterial({ color: 0xb8c0c8, roughness: 0.1, metalness: 0.9 }),
-  plate: new THREE.MeshStandardMaterial({ color: 0xd8d8d0, roughness: 0.5 }),
+  burnt: new THREE.MeshStandardMaterial({ color: 0x120e0c, roughness: 0.95 }),
 };
-const GEO = {};
-for (const [name, T] of Object.entries(CAR_TYPES)) GEO[name] = { body: bodyGeometry(T, SHAPE[name]), cabin: cabinGeometry(T, SHAPE[name]), wheel: wheelGeometry(T.r) };
+const BURNT = [MAT.burnt, MAT.glass, MAT.burnt, MAT.burnt, MAT.burnt];
+const CARS = {};   // model name -> fitted parts, filled once by createActors; police is fitted to the sedan's collider
 
 function carView(c, scene, glow) {
-  const T = c.T, G = GEO[c.type], S = SHAPE[c.type], g = new THREE.Group(), front = T.hy - S.nose, rear = T.hy - S.tail, fw = T.hx * FACE;
+  const T = c.T, G = CARS[isPolice(c) ? 'police' : c.type], g = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.0 });
   const tail = new THREE.MeshBasicMaterial({ color: 0xff1a12 });
-  const add = (geo, mat, x = 0, y = 0, z = 0, shadow = false) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = shadow; g.add(m); return m; };
-  const body = add(G.body.clone(), paint, 0, 0, 0, true), base = G.body.attributes.position.array;
-  body.receiveShadow = true;
-  add(G.cabin, [MAT.glass, paint], 0, 0, 0, true);
-  add(new THREE.BoxGeometry(T.hx * 2 - 0.5, T.hy * 1.1, T.hz * 2 - 1.3), MAT.dark, 0, -T.hy * 0.4, 0);
-  const lamps = [1, -1].map(s => add(new THREE.BoxGeometry(0.34, 0.07, 0.1), MAT.head, s * (fw - 0.2), front * 0.5 - 0.08, T.hz - 0.04));
-  add(new THREE.BoxGeometry(fw * 2 - 0.06, 0.055, 0.08), tail, 0, (rear + 0.05) * S.rear[1] - 0.12, -T.hz + 0.03);
-  add(new THREE.BoxGeometry(fw * 1.5, 0.15, 0.06), MAT.dark, 0, -T.hy * 0.42, T.hz - 0.02);
-  add(new THREE.BoxGeometry(fw * 1.7, 0.13, 0.06), MAT.dark, 0, -T.hy * 0.62, -T.hz + 0.02);
-  add(new THREE.BoxGeometry(0.46, 0.11, 0.03), MAT.plate, 0, -T.hy * 0.35, -T.hz + 0.02);
-  for (const s of [1, -1]) add(new THREE.BoxGeometry(0.17, 0.1, 0.08), paint, s * (T.cabin[0] + 0.1), T.hy + 0.07, T.cabin[3] + T.cabin[2] * 0.66);
-  const wheels = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([sx, sz]) => { const m = add(G.wheel, [MAT.rubber, MAT.alloy], sx * T.track, 0, sz * T.wb, true); m.rotation.order = 'YXZ'; return m; });
+  const trim = new THREE.MeshPhysicalMaterial({ map: G.atlas, roughness: 0.45, metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.1 });
+  const rubber = new THREE.MeshStandardMaterial({ map: G.atlas, roughness: 0.8 });
+  const mats = [paint, MAT.glass, MAT.head, tail, trim], body = new THREE.Mesh(G.body.clone(), mats), base = G.body.attributes.position.array;
+  body.castShadow = body.receiveShadow = true; g.add(body);
+  const wheels = G.wheel.map(w => { const m = new THREE.Mesh(w.geo, rubber); m.position.set(w.x, 0, w.z); m.castShadow = true; m.rotation.order = 'YXZ'; g.add(m); return m; });
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 11).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, color: new THREE.Color(0xfff0d0).multiplyScalar(0.55), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 }));
   beam.layers.set(1); scene.add(beam);
   scene.add(g);
-  let gen = -1, dents = -1;
+  let gen = -1, dents = -1, wrecked = null;
   return () => {
     g.position.set(c.x, c.y, c.z); g.quaternion.copy(c.q);
     if (gen !== c.gen) { gen = c.gen; dents = -1; paint.color.setHex(PAINT[c.color]); }
+    if (wrecked !== c.damage >= 1) {   // burnt out: everything but the glass goes to soot
+      wrecked = c.damage >= 1;
+      body.material = wrecked ? BURNT : mats;
+      for (const w of wheels) w.material = wrecked ? MAT.burnt : rubber;
+    }
     if (dents !== c.dents.length) {   // crumple: every dent pulls the nearby skin towards the middle of the car
       dents = c.dents.length;
       const p = body.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         let x = base[i * 3], y = base[i * 3 + 1], z = base[i * 3 + 2];
+        const jitter = Math.sin(x * 127.1 + y * 311.7 + z * 74.7);   // from the position, so the split corners of a face move together
         for (const d of c.dents) {
           const k = 1 - Math.hypot(x - d.x, z - d.z) / 0.95; if (k <= 0) continue;
-          const nx = (d.x / T.hx) ** 3, nz = (d.z / T.hz) ** 3, n = Math.hypot(nx, nz) || 1, push = d.depth * k * k * (0.8 + 0.4 * Math.sin(i * 12.9898));
-          x -= nx / n * push; z -= nz / n * push; y -= push * 0.15 * Math.sin(i * 7.1);
+          const nx = (d.x / T.hx) ** 3, nz = (d.z / T.hz) ** 3, n = Math.hypot(nx, nz) || 1, push = d.depth * k * k * (0.8 + 0.4 * jitter);
+          x -= nx / n * push; z -= nz / n * push; y -= push * 0.15 * jitter;
         }
         p.setXYZ(i, x, y, z);
       }
@@ -110,7 +107,7 @@ function carView(c, scene, glow) {
     const ang = -c.steer * T.steer / (1 + Math.abs(c.speed) * 0.05);
     wheels.forEach((w, i) => { w.position.y = c.connY - c.susp[i]; w.rotation.set(-c.spin[i], i < 2 ? ang : 0, 0); });
     const on = !!c.driver && c.damage < 1;
-    lamps.forEach(l => { l.material = on ? MAT.head : MAT.headOff; });
+    mats[2] = on ? MAT.head : MAT.headOff;
     tail.color.setRGB(c.braking && on ? 9 : on ? 1.6 : 0.25, 0.05, 0.03);
     beam.visible = on && c.up > 0.7;
     if (on) { const s = Math.sin(c.h), k = Math.cos(c.h), d = T.hz + 5; beam.position.set(c.x + s * d, c.y - T.hy - T.clear + 0.04, c.z + k * d); beam.rotation.y = c.h; }
@@ -192,6 +189,10 @@ export async function createActors(scene, sim, glow) {
   if (!kit.length) {
     const gltf = await Promise.all(KIT.map(n => rig.loadAsync(`./models/${n}.glb`)));
     gltf.forEach(g => { const box = new THREE.Box3().setFromObject(g.scene); kit.push({ scene: g.scene, clips: g.animations.length ? g.animations : gltf[0].animations, k: HEIGHT / (box.max.y - box.min.y) }); });
+  }
+  if (!CARS.sedan) {
+    const gltf = await Promise.all(Object.values(CAR_GLB).map(n => rig.loadAsync(`./models/cars/${n}.glb`)));
+    Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = fitCar(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
   }
   const views = [...sim.cars.map(c => carView(c, scene, glow)), ...[...sim.peds, sim.player].map(p => pedView(p, scene))];
   return (dt, cam) => { for (const v of views) v(dt, cam); };
