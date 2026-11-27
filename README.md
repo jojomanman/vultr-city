@@ -5,7 +5,7 @@ where you walk, fight and shoot people, pull drivers out of cars, steal them and
 on Vultr Serverless Inference plays it as a cartoon villain with its own motive; the panel shows what it sees, its
 motive, goal, intent, the live gamepad values and the latency. "Play yourself" hands the same gamepad to you.
 
-- `static/sim.js`: the whole game without rendering (physics, cars, people, fights, guns, the one gamepad `sim.pad`); runs in node.
+- `static/sim.js`: the whole game without rendering (physics, cars, people, fights, guns, grenades and explosions, the one gamepad `sim.pad`); runs in node.
 - `static/pilot.js`: the fast half of the AI player: intent in, gamepad values out, 60 times a second.
 - `static/controller0.js`: lane following for the traffic cars (the city's own drivers, never the player).
 - `static/world.js`, `actors.js`, `gfx.js`: the city, the cars and people, the renderer and effects.
@@ -14,7 +14,7 @@ motive, goal, intent, the live gamepad values and the latency. "Play yourself" h
 
 Who does what (Jonas 27 Nov: no autodrive, native controls only): about every 1.5 s the model answers with an intent
 `{motive, goal, stick, speed, press, why}`: `stick` is a car, person or place id (straight at it) or a compass point,
-`speed` is km/h in a car or walk/run on foot, `press` is one button (`punch`, `kick`, `shoot`, `jump`, `enter_exit`,
+`speed` is km/h in a car or walk/run on foot, `press` is one button (`punch`, `kick`, `shoot`, `throw`, `jump`, `enter_exit`,
 `handbrake`, `swap`). `pilot.js` holds that intent on the pad (throttle, brake, steer, move stick, aim stick, buttons).
 It has no map, no route and no aim lock: it sees the bearing of the one thing the model named, three wall rays and its
 own speed, and a bullet is a straight ray along the aim with recoil. Which street to take is the model's call

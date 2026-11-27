@@ -99,7 +99,7 @@ function input() {
   pad.mx = Math.sin(h) * fw - Math.cos(h) * rt; pad.mz = Math.cos(h) * fw + Math.sin(h) * rt;   // camera-relative; screen right is -x at heading 0
   pad.run = !!(k('ShiftLeft') || k('ShiftRight'));
   pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = !!k('Space');   // Space: handbrake in a car, jump on foot
-  pad.enter = !!k('KeyF'); pad.punch = !!k('KeyJ'); pad.kick = !!k('KeyK'); pad.shoot = !!k('KeyL'); pad.swap = !!k('KeyQ');
+  pad.enter = !!k('KeyF'); pad.punch = !!k('KeyJ'); pad.kick = !!k('KeyK'); pad.shoot = !!k('KeyL'); pad.swap = !!k('KeyQ'); pad.throw = !!k('KeyG');
   pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * 6));   // the gun follows the camera you drag
 }
 $('mode').onclick = () => {
@@ -116,7 +116,7 @@ fetch('api/models').then(r => r.json()).then(j => { $('model').innerHTML = j.mod
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])), med = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
 /* The pad as text: proof on screen that the AI plays through sticks, pedals and buttons only. */
 function padText() {
-  const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), held = ['punch', 'kick', 'jump', 'shoot', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
+  const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), held = ['punch', 'kick', 'jump', 'shoot', 'throw', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
   if (sim.player.state === 'driving') return `throttle ${n(pad.throttle)}  brake ${n(pad.brake)}  steer ${n(pad.steer)}  ${held}`;
   return `stick ${n(pad.mx)},${n(pad.mz)}${pad.run ? ' run' : ''}  aim ${n(pad.look)}  ${held}`;
 }
@@ -125,7 +125,7 @@ function hud() {
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
   $('hp').firstElementChild.style.width = Math.max(0, P.hp) + '%';
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
-  $('tally').innerHTML = `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.crashes}</b> crashes`;
+  $('tally').innerHTML = `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
   $('who').textContent = AI.scripted ? 'A script' : (AI.model || 'The model').replace(/-\d{4}$/, '');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">model not reachable (${esc(AI.err)}), scripted fallback is playing</span>`
     : AI.lat.length ? `decision <b>${AI.lat.at(-1)} ms</b> · median <b>${med(AI.lat)} ms</b> · first token <b>${med(AI.ttft)} ms</b> · ${AI.calls} calls` : AI.err ? `<span class="bad">${esc(AI.err)}</span>` : 'waiting for the first decision';

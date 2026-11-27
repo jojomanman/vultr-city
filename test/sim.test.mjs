@@ -44,8 +44,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 0, y: 0, z: 25 }, true); c.dents = []; c.damage = 0;
   let sev = 0; run(sim, 2, () => { for (const e of sim.events) if (e.type === 'impact') sev = Math.max(sev, e.sev); });
   check('wall crash: impact event, dent, damage', sev > 3 && c.dents.length > 0 && c.damage > 0.1, `sev=${sev.toFixed(1)} damage=${c.damage.toFixed(2)}`);
+  c.damage = 0.5; c.fire = null;   // patched up: this block is about the controls, the fire is tested below
   run(sim, 2); tap(); run(sim, 1);
   check('enter again gets out when stopped', !P.car && P.state === 'idle');
+  P.body.setTranslation({ x: c.x - c.T.hx - 0.7, y: 0.2, z: c.z }, true); sim.step(); tap(); run(sim, 2);
+  check('the passenger door works too', P.car === c && P.state === 'driving');
 }
 { // guns: a straight ray along the aim, no lock-on
   const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk');
@@ -57,6 +60,27 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   pad.swap = true; sim.step(); pad.swap = false; sim.step();
   const n1 = sim.stats.shots; P.aim = 0; pad.shoot = true; run(sim, 1); pad.shoot = false;
   check('swap gives the rifle, which fires faster', P.weapon === 'rifle' && sim.stats.shots - n1 >= 6, `${P.weapon}, ${sim.stats.shots - n1} rounds in 1 s`);
+}
+{ // grenades, barrels, burning cars: explosions throw people, wreck cars and set each other off
+  const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk'), booms = [];
+  const watch = () => { for (const e of sim.events) if (e.type === 'boom') booms.push(e); };
+  P.body.setTranslation({ x: -84, y: 0.2, z: -20 }, true); sim.step(); P.aim = 0;   // on West Ave, aiming south down the road
+  const toss = () => { pad.throw = true; run(sim, 0.1); pad.throw = false; };
+  toss();
+  check('throw: one grenade leaves the hand per press', sim.bombs.length === 1 && P.grenades === 5 && sim.bombs[0].y > 1);
+  run(sim, 3, watch);
+  const range = booms[0].z + 20, put = () => { if (!mark.rag) mark.body.setTranslation({ x: -84, y: 0.2, z: -20 + range }, true); };
+  check('grenade goes off 2.2 s later, 10 to 18 m down the aim, clear of the thrower', booms.length === 1 && range > 10 && range < 18 && Math.abs(booms[0].x + 84) < 1 && P.hp === 100, `${range.toFixed(1)} m`);
+  toss(); run(sim, 3, () => (put(), watch()));
+  check('the next one lands on the same spot and throws the person standing there', booms.length === 2 && mark.rag && mark.hp < 60, `hp ${mark.hp.toFixed(0)}`);
+  const b = sim.barrels[0], car = sim.cars[0], n0 = booms.length;
+  car.body.setTranslation({ x: b.x + 1, y: car.y, z: b.z - 3 }, true);
+  P.body.setTranslation({ x: b.x, y: 0.2, z: b.z - 13 }, true); sim.step(); P.aim = 0; pad.shoot = true;   // from across the road until(sim, 3, () => (watch(), booms.length > n0)); pad.shoot = false;
+  run(sim, 1, watch);
+  check('a shot barrel explodes and sets off the two beside it', booms.length - n0 === 3 && sim.barrels.slice(0, 3).every(o => o.gone), `${booms.length - n0} booms`);
+  check('the car next to them is wrecked and on fire', car.damage >= 1 && !car.blown && sim.describe().cars.some(o => o.id === car.id && o.state === 'on fire'));
+  run(sim, 4.5, watch);
+  check('a burning car explodes', car.blown && booms.length - n0 === 4);
 }
 { // the AI's two halves: an intent every ~1.5 s (scripted here in place of the model), the pilot writing the pad at 60 Hz
   const sim = await createSim(RAPIER), P = sim.player, mem = {};

@@ -97,6 +97,12 @@ export async function createGfx(canvas, sim) {
 
   let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false;
   const size = new THREE.Vector2(), focus = new THREE.Vector3(sim.player.x, 1, sim.player.z), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+  // Fuel barrels and grenades in flight: a handful of plain meshes, kept beside the explosion that ends them.
+  const barrelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), barrelMat = new THREE.MeshStandardMaterial({ color: 0xd2281e, roughness: 0.4, metalness: 0.65 });
+  const barrels = sim.barrels.map(() => { const m = new THREE.Mesh(barrelGeo, barrelMat); m.castShadow = true; scene.add(m); return m; });
+  const bombGeo = new THREE.SphereGeometry(0.08, 10, 8), bombMat = new THREE.MeshStandardMaterial({ color: 0x2c3a22, roughness: 0.6, emissive: 0xff3010, emissiveIntensity: 0.6 });
+  const bombs = Array.from({ length: 6 }, () => { const m = new THREE.Mesh(bombGeo, bombMat); scene.add(m); return m; });
+  const flash = new THREE.PointLight(0xff9a3c, 0, 70, 1.6); scene.add(flash);
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
   function setQuality(q) {
@@ -155,12 +161,23 @@ export async function createGfx(canvas, sim) {
         for (let i = 1; i < 10; i++) sparks.emit({ x: e.fx + (e.x - e.fx) * i / 10, y: e.fy + (e.y - e.fy) * i / 10, z: e.fz + (e.z - e.fz) * i / 10, vx: 0, vy: 0, vz: 0, life: 0.09, size: 0.05, r: 10, g: 8, b: 4, a: 1, grav: 0 });
         for (let i = 0; i < 9; i++) sparks.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.5) * 5, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 5, life: 0.25, size: 0.07, r: 7, g: 1.2, b: 0.8, a: 1, grav: 8 });
         shake = Math.min(1, shake + 0.15);
+      } else if (e.type === 'boom') {   // fireball, burning debris that arcs and falls, a column of black smoke, a flash that lights the street
+        const s = e.size / 7, rnd = Math.random;
+        for (let i = 0; i < 50; i++) { const a = rnd() * 6.28, u = rnd() * 8 * s; sparks.emit({ x: e.x, y: e.y + 0.4, z: e.z, vx: Math.cos(a) * u, vy: 1 + rnd() * 8 * s, vz: Math.sin(a) * u, life: 0.3 + rnd() * 0.55, size: (0.6 + rnd()) * s, grow: 2.2, r: 14, g: 5.2, b: 1.1, a: 0.85, drag: 3 }); }
+        for (let i = 0; i < 44; i++) { const a = rnd() * 6.28, u = 4 + rnd() * 13 * s; sparks.emit({ x: e.x, y: e.y + 0.4, z: e.z, vx: Math.cos(a) * u, vy: 3 + rnd() * 11, vz: Math.sin(a) * u, life: 0.8 + rnd() * 1.1, size: 0.07 + rnd() * 0.09, r: 12, g: 4.5, b: 1, a: 1, grav: 12 }); }
+        for (let i = 0; i < 30; i++) smoke.emit({ x: e.x + (rnd() - 0.5) * 2, y: e.y + 0.5 + rnd(), z: e.z + (rnd() - 0.5) * 2, vx: (rnd() - 0.5) * 4, vy: 1.5 + rnd() * 4, vz: (rnd() - 0.5) * 4, life: 2.5 + rnd() * 2, size: 1.3 * s, grow: 1.6, r: 0.07, g: 0.06, b: 0.06, a: 0.6, drag: 0.8 });
+        flash.position.set(e.x, e.y + 1.5, e.z); flash.intensity = 2200 * s;
+        shake = Math.min(2.5, shake + 20 / (6 + Math.hypot(e.x - sim.player.x, e.z - sim.player.z)));
       }
     }
+    flash.intensity *= Math.exp(-dt * 8);
+    barrels.forEach((m, i) => { const b = sim.barrels[i]; m.visible = !b.gone; if (!b.gone) { m.position.copy(b.body.translation()); m.quaternion.copy(b.body.rotation()); } });
+    bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) m.position.set(b.x, b.y, b.z); });
     for (const c of sim.cars) {
       const s = Math.sin(c.h), k = Math.cos(c.h), sp = Math.hypot(c.vx, c.vz);
       if (c.skid > 0.35 && sp > 4 && Math.random() < c.skid) for (const side of [1, -1])
         smoke.emit({ x: c.x - s * c.T.wb + k * side * c.T.track, y: c.y - c.T.hy, z: c.z - k * c.T.wb - s * side * c.T.track, vx: c.vx * 0.25, vy: 0.5, vz: c.vz * 0.25, life: 1.5, size: 0.5, grow: 1.6, r: 0.75, g: 0.74, b: 0.76, a: 0.2 * c.skid, drag: 1.2 });
+      if (c.damage >= 1 && !c.blown) sparks.emit({ x: c.x + (Math.random() - 0.5) * 1.6, y: c.y + c.T.hy, z: c.z + (Math.random() - 0.5) * 1.6, vx: 0, vy: 2 + Math.random() * 2.5, vz: 0, life: 0.45, size: 0.55, grow: -0.6, r: 13, g: 4.6, b: 0.9, a: 0.8 });   // on fire: about to blow
       if (c.damage > 0.5 && Math.random() < dt * 30 * c.damage) { const dark = c.damage >= 1 ? 0.06 : 0.4;
         smoke.emit({ x: c.x + s * c.T.hz * 0.6, y: c.y + c.T.hy, z: c.z + k * c.T.hz * 0.6, vx: c.vx * 0.5 + Math.random() - 0.5, vy: 1.6 + Math.random(), vz: c.vz * 0.5 + Math.random() - 0.5, life: 2.2, size: 0.4, grow: 1.1, r: dark, g: dark, b: dark, a: 0.45, drag: 0.4 }); }
     }
