@@ -13,6 +13,7 @@ import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
 import { buildWorld } from './world.js';
 import { CURB, groundH } from './sim.js';
 import { createActors } from './actors.js';
+import { specialViews } from './specialsview.js';
 
 export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-road pass size relative to the frame
   low: { scale: 0.75, shadow: 0, mirror: 0, ao: false, msaa: 0 },
@@ -94,7 +95,7 @@ export async function createGfx(canvas, sim) {
   const lampLights = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xffb46a, 90, 24, 2); scene.add(l); return l; });
 
   const U = { refl: { value: null }, reflM: { value: new THREE.Matrix4() }, wet: { value: 1 } };
-  const world = buildWorld(scene, sim.map, U), actors = await createActors(scene, sim, world.glow);
+  const world = buildWorld(scene, sim.map, U), actors = await createActors(scene, sim, world.glow), specials = specialViews(scene, sim, actors.handOf);
   const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false);
   const debris = Array.from({ length: 12 }, () => {   // torn-off car parts, drawn only: they never block anything
     const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshPhysicalMaterial({ metalness: 0.6, roughness: 0.35, clearcoat: 1 }));
@@ -242,7 +243,7 @@ export async function createGfx(canvas, sim) {
 
   function render(dt) {
     time += dt;
-    moveCamera(dt); actors(dt, camera.position); effects(dt); world.update(time);
+    moveCamera(dt); specials.update(dt, camera.position); actors(dt, camera.position); specials.ropes(dt); effects(dt); world.update(time);
     const step = 120 / (Q.shadow || 1024);   // the shadow box moves in whole texels, or its edges shimmer
     sun.target.position.set(Math.round(focus.x / step) * step, 0, Math.round(focus.z / step) * step);
     sun.position.copy(sun.target.position).addScaledVector(SUN, 180);

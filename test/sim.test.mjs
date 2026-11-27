@@ -1,6 +1,6 @@
 // The game rules without a browser: node test/sim.test.mjs. Each check prints one line; exit code 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
-import { createSim, groundH, CURB, sq, sqx, sqz } from '../static/sim.js';
+import { createSim, groundH, roadDist, CURB, sq, sqx, sqz } from '../static/sim.js';
 
 await RAPIER.init();
 let failed = 0;
@@ -257,5 +257,38 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: 0.38, z: 0, w: 0.925 }, true); c.body.setLinvel({ x: 9, y: 0, z: 22 }, true); c.damage = 0; c.fire = null;
   let part = 0, spin = 0; run(sim, 1.5, () => { for (const e of sim.events) if (e.type === 'part') part++; spin = Math.max(spin, Math.abs(c.body.angvel().y)); });
   check('a hard glancing crash spins the car and tears a part off', part > 0 && spin > 1, `parts ${part}, spin ${spin.toFixed(2)} rad/s`);
+}
+{ // special people: cyclists on the roads, dog walkers on a leash, the heavy build; and all of it through the wire
+  const sim = await createSim(RAPIER, { solo: false }), mirror = await createSim(RAPIER, { solo: false });
+  const P = sim.join('p1'), last = sim.bikes.map(b => [b.x, b.z]), dist = sim.bikes.map(() => 0);
+  P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
+  let offRoad = 0, slack = 0;
+  run(sim, 30, () => {
+    sim.bikes.forEach((b, i) => { dist[i] += Math.hypot(b.x - last[i][0], b.z - last[i][1]); last[i] = [b.x, b.z]; offRoad = Math.max(offRoad, roadDist(b.x, b.z)); });
+    for (const d of sim.dogs) slack = Math.max(slack, Math.hypot(d.x - d.owner.x, d.z - d.owner.z));
+  });
+  check('cyclists ride the roads at bike speed', sim.bikes.length === 4 && dist.every(m => m > 90) && offRoad < 1.5 && sim.bikes.every(b => b.rider.state === 'ride'), dist.map(m => m.toFixed(0)).join(' ') + ` m in 30 s, at most ${offRoad.toFixed(2)} m off the road`);
+  check('three dogs, each within its leash of its walker', sim.dogs.length === 3 && slack <= 3.25, `max ${slack.toFixed(2)} m`);
+  const b = sim.bikes[0], r = b.rider, sh = Math.sin(b.h), ch = Math.cos(b.h);
+  P.body.setTranslation({ x: b.x + sh * 11, y: 0.2, z: b.z + ch * 11 }, true);
+  let bell = false, slow = 9; run(sim, 2, () => { slow = Math.min(slow, b.v); bell ||= sim.events.some(e => e.type === 'bell'); });
+  check('a cyclist rides round or stops for someone standing in the way, ringing', bell && Math.hypot(P.x - b.x, P.z - b.z) > 1, `min ${slow.toFixed(1)} m/s, ${Math.hypot(P.x - b.x, P.z - b.z).toFixed(1)} m away`);
+  P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true);
+  Object.assign(r, { state: 'stagger', t: 0, push: { x: 0, z: 0 } }); sim.step();   // what a punch does
+  check('a hit throws the rider off as a ragdoll and the bike falls', !!r.rag && b.down, `rag ${!!r.rag}, down ${b.down}`);
+  const back = until(sim, 60, () => r.state === 'ride');
+  check('back on their feet, the rider walks to the bike and rides on', r.state === 'ride' && !b.down, `${back.toFixed(1)} s`);
+  const d = sim.dogs[0], o = d.owner;
+  P.body.setTranslation({ x: d.x + 12, y: 0.2, z: d.z }, true); P.weapon = 'pistol'; P.aim = Math.PI / 2; P.pad.shoot = true;   // a shot fired 12 m off, away from everyone
+  let barked = false, fled = false; run(sim, 3, () => { barked ||= sim.events.some(e => e.type === 'bark' && e.dog === d.id); fled ||= barked && d.act === 'flee'; });
+  P.pad.shoot = false;
+  check('gunfire near a dog: it barks, then runs from it', fled, d.act);
+  sim.knock(o, 0, 0, 0); let guard = false; run(sim, 1, () => { guard ||= !d.leash && d.act === 'guard'; });
+  check('its walker goes down: the dog is let go and stays by them', guard, `${d.act} leash ${d.leash}`);
+  mirror.apply(sim.snapshot(true).buffer); mirror.blend(1, 0);
+  const off = Math.max(...sim.bikes.map((b, i) => Math.hypot(b.x - mirror.bikes[i].x, b.z - mirror.bikes[i].z)), ...sim.dogs.map((d, i) => Math.hypot(d.x - mirror.dogs[i].x, d.z - mirror.dogs[i].z)));
+  const size = sim.snapshot(true).length - (() => { const s = sim.bikes.splice(0), t = sim.dogs.splice(0), n = sim.snapshot(true).length; sim.bikes.push(...s); sim.dogs.push(...t); return n; })();
+  check('a mirror gets every bike and dog within 1 cm, with state', off < 0.01 && mirror.bikes.every((m, i) => m.down === sim.bikes[i].down) && mirror.dogs.every((m, i) => m.act === sim.dogs[i].act && m.leash === sim.dogs[i].leash), `${(off * 100).toFixed(2)} cm, ${size} bytes for 4 bikes + 3 dogs`);
+  check('heavy people among the crowd, none on a bike', sim.peds.some(p => p.heavy) && sim.bikes.every(b => !b.rider.heavy));
 }
 process.exit(failed ? 1 : 0);

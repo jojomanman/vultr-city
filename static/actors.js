@@ -284,7 +284,46 @@ function casting(p, me) {
   return { body, tone: r() < 0.5 ? 0 : 1, hair: pick(CAST[body]), tint: pick(HAIR_TINT), top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), sleeves: r() < 0.5, size: 0.95 + 0.08 * r() };
 }
 
-const IDLE = { sit: 'Sitting_Idle_Loop', chat: 'Idle_Talking_Loop', call: 'Idle_Talking_Loop' };
+/* The heavy build as a morph target of the body itself (Jonas 27 Nov "fat"): every vertex moves out along its normal by
+   how much torso, thigh, upper arm or neck owns it, plus a belly forward round the navel, love handles at the waist and
+   a fuller seat, so the rig, the clothes and the clips all stay as they are. Sizes are fractions of body height. */
+function heavyMorph(mesh) {
+  const g = mesh.geometry, pos = g.attributes.position, nrm = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox, H = max.y - min.y;
+  if (H < max.x - min.x || H < max.z - min.z) return;   // not a standing Y-up body: leave it as it is
+  let toe = 0;   // which way the body faces: toes reach further forward than heels
+  for (let i = 0; i < pos.count; i++) if (pos.getY(i) - min.y < 0.04 * H && Math.abs(pos.getZ(i)) > Math.abs(toe)) toe = pos.getZ(i);
+  const F = Math.sign(toe) || 1, own = mesh.skeleton.bones.map(b => /^(spine|pelvis)/.test(b.name) ? [0.024, 1] : /^thigh/.test(b.name) ? [0.02, 0.5] : /^upperarm/.test(b.name) ? [0.013, 0] : /^neck/.test(b.name) ? [0.014, 0] : /^calf/.test(b.name) ? [0.006, 0] : /^Head/.test(b.name) ? [0.004, 0] : [0, 0]);
+  const out = new Float32Array(pos.count * 3), bell = (h, c, w) => Math.exp(-(((h - c) / w) ** 2));
+  for (let i = 0; i < pos.count; i++) {
+    let grow = 0, trunk = 0;
+    for (let j = 0; j < 4; j++) { const [a, t] = own[si.getComponent(i, j)], w = sw.getComponent(i, j); grow += a * w; trunk += t * w; }
+    const h = (pos.getY(i) - min.y) / H, nx = nrm.getX(i), ny = nrm.getY(i), nz = nrm.getZ(i), front = Math.max(0, nz * F), back = Math.max(0, -nz * F);
+    const fz = F * H * trunk * (0.08 * bell(h, 0.56, 0.075) * front - 0.035 * bell(h, 0.5, 0.06) * back);
+    out[i * 3] = H * (grow * nx + 0.03 * trunk * bell(h, 0.58, 0.06) * nx);
+    out[i * 3 + 1] = H * grow * ny;
+    out[i * 3 + 2] = H * grow * nz + fz;
+  }
+  g.morphAttributes.position = [new THREE.BufferAttribute(out, 3)]; g.morphTargetsRelative = true;
+}
+/* Riding: the sitting clip, the trunk leant over the bars, then two-bone IK puts the hips on the saddle, the feet on the
+   pedals (knees forward) and the hands on the grips (elbows out) of the bike specialsview.js placed this frame. */
+const qA = new THREE.Quaternion(), qB = new THREE.Quaternion(), vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3(), vD = new THREE.Vector3();
+function turnWorld(bone, q) { bone.parent.getWorldQuaternion(qA); bone.quaternion.premultiply(qB.copy(qA).invert().multiply(q).multiply(qA)); bone.updateMatrixWorld(true); }
+function aimBone(bone, child, at) {
+  bone.getWorldPosition(vA); child.getWorldPosition(vB);
+  turnWorld(bone, new THREE.Quaternion().setFromUnitVectors(vB.sub(vA).normalize(), vC.copy(at).sub(vA).normalize()));
+}
+function reach([a, b, c], target, pole) {
+  a.getWorldPosition(vA); b.getWorldPosition(vB); c.getWorldPosition(vC);
+  const L1 = vA.distanceTo(vB), L2 = vB.distanceTo(vC), dir = vD.copy(target).sub(vA), D = clamp(dir.length(), 0.05, (L1 + L2) * 0.999); dir.normalize();
+  const cos = clamp((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), bend = pole.clone().sub(vA), knee = new THREE.Vector3();
+  bend.addScaledVector(dir, -bend.dot(dir)).normalize();
+  knee.copy(vA).addScaledVector(dir, L1 * cos).addScaledVector(bend, L1 * Math.sqrt(1 - cos * cos));
+  aimBone(a, b, knee); aimBone(b, c, target);
+}
+const IDLE = { sit: 'Sitting_Idle_Loop', chat: 'Idle_Talking_Loop', call: 'Idle_Talking_Loop', ride: 'Sitting_Idle_Loop' };
 function pedView(p, scene, me = false) {
   const look = casting(p, me), K = kit[look.body], model = skeletonClone(K.scene), mixer = new THREE.AnimationMixer(model);
   look.skin = K.skins[look.tone];
@@ -293,12 +332,21 @@ function pedView(p, scene, me = false) {
     if (!o.isMesh) return;
     o.castShadow = true; o.frustumCulled = false;
     if (o.userData.hair) { o.visible = look.hair.includes(o.userData.hair); o.material = hairMat; }
-    else if (o.userData.body) o.material = dressed(o.material, look);
+    else if (o.userData.body) { o.material = dressed(o.material, look); if (o.geometry.morphAttributes.position) { o.updateMorphTargets(); o.morphTargetInfluences[0] = p.heavy ? 1 : 0; } }
     else if (o.userData.brows) o.material = hairMat;
   });
   const root = new THREE.Group(), s = look.size;
-  model.scale.set(s * (p.heavy ? 1.28 : 1), s, s * (p.heavy ? 1.22 : 1)); root.add(model); scene.add(root);   // heavy: a wider build on the same rig
-  const hand = model.getObjectByName('hand_r'), act = {};
+  model.scale.setScalar(s); root.add(model); scene.add(root);
+  const hand = model.getObjectByName('hand_r'), lhand = model.getObjectByName('hand_l'), act = {};
+  const limbs = (a, b, c) => ['l', 'r'].map(x => [a, b, c].map(n => model.getObjectByName(n + x)));
+  const legBones = limbs('thigh_', 'calf_', 'foot_'), armBones = limbs('upperarm_', 'lowerarm_', 'hand_'), spine = model.getObjectByName('spine_02');
+  const ride = ps => {   // after the clip: lean, sit, reach
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(ps.q);
+    turnWorld(spine, new THREE.Quaternion().setFromAxisAngle(side, 0.5));
+    pelvis.getWorldPosition(vW); root.position.add(vW.subVectors(ps.saddle, vW)); root.updateMatrixWorld(true);
+    legBones.forEach((l, i) => reach(l, ps.pedals[i], l[0].getWorldPosition(new THREE.Vector3()).addScaledVector(ps.fwd, 1).add(new THREE.Vector3(0, 0.4, 0))));
+    armBones.forEach((l, i) => reach(l, ps.grips[i], l[0].getWorldPosition(new THREE.Vector3()).addScaledVector(ps.fwd, -0.4).addScaledVector(side, i ? 0.5 : -0.5).add(new THREE.Vector3(0, -0.3, 0))));
+  };
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
   const forward = new THREE.Vector3(), qT = new THREE.Quaternion(), qW = new THREE.Quaternion(), vW = new THREE.Vector3();
@@ -354,6 +402,8 @@ function pedView(p, scene, me = false) {
         fromAt = pelvis.parent.worldToLocal(vW.clone()); upT = 0;
       }
       root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
+      const riding = p.state === 'ride' && p.bike && p.bike.pose && !p.bike.down;
+      if (riding) { root.quaternion.copy(p.bike.pose.q); play('Sitting_Idle_Loop'); mixer.update(dt); return ride(p.bike.pose); }
       const moving = sp > 0.3, legs = p.weapon ? '_Legs' : '';
       if (p.strike) {
         if (p.strike !== lastStrike) { lastStrike = p.strike; punches++; }
@@ -364,20 +414,21 @@ function pedView(p, scene, me = false) {
       else if (p.weapon && !moving) play('Pistol_Aim_Neutral');
       else if (p.state === 'fight' && !moving) play('Punch_Enter', 1);
       else if (!moving) play(IDLE[p.state] || 'Idle_Loop');
-      else if (sp < 3) play('Walk_Loop' + legs).timeScale = clamp(sp / 1.4, 0.6, 1.6);
+      else if (sp < 3) play('Walk_Loop' + legs).timeScale = clamp(sp / (p.heavy ? 1.6 : 1.4), 0.6, 1.6);   // heavy: longer, slower steps
       else play((sp < 5.5 ? 'Jog_Fwd_Loop' : 'Sprint_Loop') + legs).timeScale = clamp(sp / (sp < 5.5 ? 3.6 : 6.5), 0.7, 1.4);
       if (!p.strike) lastStrike = null;
     }
     aimW += ((cur && cur.getClip().name.endsWith('_Legs') ? 1 : 0) - aimW) * Math.min(1, dt * 12);
     act.Aim_Top.setEffectiveWeight(aimW);
     mixer.update(dt);
+    if (p.heavy && cur && cur.getClip().name.startsWith('Walk')) root.rotateZ(0.05 * Math.sin(cur.time / cur.getClip().duration * Math.PI * 4));   // and a side to side roll with each step
     if (from) {
       upT += dt; const w = Math.min(1, upT / 0.5), k = w * w * (3 - 2 * w);
       bones.forEach((b, i) => b.quaternion.slerpQuaternions(from[i], qW.copy(b.quaternion), k));
       pelvis.position.lerpVectors(fromAt, vW.copy(pelvis.position), k);
       if (w >= 1) from = null;
     }
-  }, { root });
+  }, { root, lhand });
 }
 
 const TOP = /^(spine_0[2-9]|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky|neck|Head)/;   // the bones that carry a gun; the rest walk
@@ -387,7 +438,7 @@ async function loadBody(name, hairs, anims) {
   g.scene.traverse(o => { if (o.isSkinnedMesh) meshes.push(o); });
   const body = meshes.reduce((a, b) => b.geometry.attributes.position.count > a.geometry.attributes.position.count ? b : a);
   for (const m of meshes) m.userData[m === body ? 'body' : /brow|^Face$/i.test(m.name) ? 'brows' : 'eyes'] = true;
-  clothAttr(body);
+  clothAttr(body); heavyMorph(body);
   hairs.forEach((h, i) => h.scene.traverse(o => {
     if (!o.isSkinnedMesh) return;
     const m = new THREE.SkinnedMesh(o.geometry, o.material); m.userData.hair = HAIRS[i]; m.bind(body.skeleton, body.bindMatrix); body.parent.add(m);
@@ -409,11 +460,11 @@ export async function createActors(scene, sim, glow) {
     const gltf = await Promise.all(Object.values(CAR_GLB).map(n => rig.loadAsync(`./models/cars/${n}.glb`)));
     Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = (t === 'sport' ? fitConcept : fitCar)(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
   }
-  const views = [...sim.cars.map(c => carView(c, scene, glow)), ...sim.peds.map(p => pedView(p, scene))], mine = new Map();   // player -> view: in the shared city players come and go
-  return (dt, cam) => {
+  const people = new Map(sim.peds.map(p => [p, pedView(p, scene)])), views = [...sim.cars.map(c => carView(c, scene, glow)), ...people.values()], mine = new Map();   // player -> view: in the shared city players come and go
+  return Object.assign((dt, cam) => {
     for (const q of sim.players) if (!mine.has(q)) mine.set(q, pedView(q, scene, q === sim.player));
     for (const [q, v] of mine) if (!sim.players.includes(q)) { scene.remove(v.root); mine.delete(q); }
     for (const v of views) v(dt, cam);
     for (const v of mine.values()) v(dt, cam);
-  };
+  }, { handOf: p => people.get(p)?.lhand });   // a dog walker's leash hand (specialsview.js)
 }
