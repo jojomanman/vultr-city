@@ -124,14 +124,17 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   slow step seen before was the VPS CPU cap). Test server on the VM: unpack `git archive HEAD` somewhere and
   `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
   (the env file's own port wins over `-E`). Two-tab ragdoll scene: `test/scenes/mp7.js`.
-- Round 8 (27 Nov 20:00-20:55): merged p-world2 (compact city, sound, traffic, ambulance) and p-world3 (cyclists, dogs,
-  heavy build; wire 9). Everything placed by hand stays authored on the round-4 grid: toys.js keeps its ramps, pads and
+- Round 8 (27 Nov 20:00-20:50): merged p-world2 (compact city, sound, traffic, ambulance), p-world3 (cyclists, dogs,
+  heavy build; wire 9) and r7-ai3 (obstacle-aware AI routes); live = 216a013. On the VM: sim.test 86 ok, step 3.26 ms. Everything placed by hand stays authored on the round-4 grid: toys.js keeps its ramps, pads and
   stands private and `createToys` squeezes them with `sq()` into `sim.ramps`, `sim.pads`, `sim.stands` (toys.js cannot
   import `sq`: sim.js imports toys.js). Parked cars stay more than 9 m from the chop shop's door (a car stolen inside
   that radius sells itself). Cyclists ride round ramps and launch pads at speed and creep round a parked car or a wreck
   (`blocker` in specials.js); the East Ave pad moved 16 m on from the corner, where a cyclist had no room to swerve.
   Browser scene `test/scenes/specials.js` (shared city, `?human=1`). Jev: `jev.service` on the jev-cpu VM has a drop-in `jev.service.d/ctx.conf`
   (`-c 32768 -np 4` = 8192 tokens a slot, MemoryMax 8G) so the on-foot examples (5.5k tokens) fit.
+  TODO: client-side prediction for the own character (the mirror never steps: needs a local step of the own capsule
+  and reconciliation with the server's pose); a fallen cyclist's bike was once seen lying for over a minute; dogs and
+  bicycles have no colliders.
 - Load, sim only (`node server/world.mjs load 50` on the VM, 4 cores, before the binary wire): tick p50 4.3 ms, p99
   9.3 ms of 16.7 ms, 161 MB.
 - Controller on Vultr with 5 analog bars (r5-bars, merged with p-ai). Measured 18:09 with deepseek-v4.1-flash: one call
