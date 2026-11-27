@@ -113,7 +113,6 @@ function lane(a, b) {
 export async function createSim(R, { seed = 7, solo = true } = {}) {
   const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
-  world.numSolverIterations = 8;   // 4 let a ragdoll's joints stretch 12 cm and its limits give way under a kick or a blast; 8: 3 cm
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], players: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, mode: 'ai', feed: [],
     stats: { broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
@@ -331,7 +330,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const [, parent, lx, ly, shape, mass, jx, jy, lim] of RAG) {
       const w = at === null ? 1 : 0.25 + 1.25 * Math.max(0, 1 - Math.abs(ly - at) / 1.1);
       const b = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(base.x + lx * ch, base.y + ly, base.z - lx * sh).setRotation(q)
-        .setLinvel(v0.x + ix * w, v0.y + iy * w, v0.z + iz * w).setLinearDamping(0.1).setAngularDamping(0.6).setCcdEnabled(true));
+        .setLinvel(v0.x + ix * w, v0.y + iy * w, v0.z + iz * w).setLinearDamping(0.1).setAngularDamping(0.6).setCcdEnabled(true).setAdditionalSolverIterations(8));   // without: joints stretched 12 cm and limits gave way under a kick or a blast; with: 1-3 cm
       world.createCollider(shape().setMass(mass).setFriction(0.8).setRestitution(0.05).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), b);
       parts.push(b);
       if (parent < 0) continue;
@@ -915,6 +914,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       const fell = (t.y - p.y) / DT;   // measured, so a body put somewhere by hand does not count as falling
       p.x = t.x; p.z = t.z; p.y = t.y;
       if (p.rag) {   // a light limb rammed through the ground by the heavy trunk stays caught under the heightfield: lift it back out
+        if (p.t > 1.2 && !p.rag.settled) { p.rag.settled = true; for (const b of p.rag) { b.setLinearDamping(1.5); b.setAngularDamping(4); } }   // after the fall, limbs pressed against their limits kept writhing for seconds
         for (const b of p.rag) { const q = b.translation(), g = groundH(q.x, q.z); if (q.y < g) { b.setTranslation({ x: q.x, y: g + 0.06, z: q.z }, true); const v = b.linvel(); b.setLinvel({ x: v.x, y: Math.max(0, v.y), z: v.z }, true); } }
         continue;
       }
