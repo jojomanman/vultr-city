@@ -98,7 +98,7 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   stays as it is (there is no local controller). The reply carries `rate` and `pages`; the page paces itself to `rate`
   and shows "controls x/s of this page's y/s share (n playing)" plus the model on the controls. Jev gets the bare state
   line and examples: with p-ai2's options the prompt is 6047 tokens and its slots hold 4096.
-- Round 7 (27 Nov 19:12-20:05): merged p-ragdoll, p-vehicles, p-toys, p-wanted, p-ai2. Step cost on the VM 2.34 ms (the
+- Round 7 (27 Nov 19:12-20:05): merged p-ragdoll, p-vehicles, p-toys, p-wanted, p-ai2. Step cost on the VM 2.42 ms (the
   slow step seen before was the VPS CPU cap). Test server on the VM: unpack `git archive HEAD` somewhere and
   `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
   (the env file's own port wins over `-E`). Two-tab ragdoll scene: `test/scenes/mp7.js`.
