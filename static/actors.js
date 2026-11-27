@@ -1,9 +1,11 @@
 /* Cars and people as meshes, posed every frame from the sim's bodies.
-   Why procedural: no realistic open-licence car or character set exists that fits our physics boxes, so the
-   bodies are lofted from each type's own dimensions (the mesh is exactly what the collider is) and people are
-   jointed capsule figures animated from their sim state; knocked down, they take the ragdoll's bone rotations. */
+   Cars are procedural: no realistic open-licence car set fits our physics boxes, so the bodies are lofted from each
+   type's own dimensions (the mesh is exactly what the collider is). People are CC0 rigged glTF (see ASSETS.md),
+   cloned per ped and crossfaded between clips by sim state; knocked down, they hold the fall pose where the ragdoll lies. */
 import * as THREE from 'three';
 import { mergeGeometries } from './vendor/addons/BufferGeometryUtils.js';
+import { GLTFLoader } from './vendor/addons/GLTFLoader.js';
+import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
 import { CAR_TYPES, mulberry } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -116,78 +118,89 @@ function carView(c, scene, glow) {
 }
 
 // ---- people -------------------------------------------------------------------------------------------------
-const cap = (r, len) => new THREE.CapsuleGeometry(r, len, 6, 12), ball = (r, x = 0, y = 0, z = 0) => new THREE.SphereGeometry(r, 14, 10).translate(x, y, z);
-/* A limb segment hanging from its joint: tapered, with a ball at each end so a bent elbow or knee stays closed. */
-const taper = (r1, r2, len) => mergeGeometries([new THREE.CylinderGeometry(r1, r2, len, 14, 1, true).translate(0, -len / 2, 0), ball(r1), ball(r2, 0, -len, 0)]);
-const PG = {
-  torso: new THREE.LatheGeometry([[0.118, 0], [0.108, 0.13], [0.128, 0.3], [0.142, 0.42], [0.1, 0.5], [0.046, 0.535]].map(p => new THREE.Vector2(...p)), 18).scale(1.3, 1, 0.8),
-  pelvis: cap(0.13, 0.08).scale(1.2, 1, 0.85),
-  head: mergeGeometries([new THREE.SphereGeometry(0.1, 20, 16).scale(0.92, 1.16, 1.02), ball(0.016, 0, -0.012, 0.098), ball(0.02, 0.093, 0, 0.005), ball(0.02, -0.093, 0, 0.005)]),
-  eyes: mergeGeometries([ball(0.011, 0.034, 0.014, 0.089), ball(0.011, -0.034, 0.014, 0.089)]),
-  hair: new THREE.SphereGeometry(0.106, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55).scale(0.95, 1.14, 1.06).rotateX(-0.3), long: cap(0.08, 0.12).scale(1.15, 1, 0.6),
-  neck: new THREE.CylinderGeometry(0.042, 0.05, 0.1, 10), upper: taper(0.052, 0.042, 0.28), fore: taper(0.04, 0.03, 0.25),
-  hand: new THREE.SphereGeometry(0.04, 10, 8).scale(0.75, 1.25, 1), thigh: taper(0.088, 0.06, 0.44), shin: taper(0.058, 0.042, 0.42),
-  shoe: cap(0.05, 0.13).rotateX(Math.PI / 2).scale(1.05, 0.8, 1).translate(0, -0.43, 0.06),
-};
-const EYES = new THREE.MeshStandardMaterial({ color: 0x0c0a09, roughness: 0.3 });
-const SKIN = [0xe8b998, 0xc98e66, 0x9a6541, 0x6b4428, 0xf0c8a8], HAIR = [0x1a1410, 0x3a2a1c, 0x0c0c0c, 0x6a4a2a, 0x8a8a88, 0xb89a5a];
-const TOPS = [0x2a4a7a, 0x7a2a2a, 0xd8d8d2, 0x1c1c1e, 0x3a6a4a, 0xc8a23a, 0x5a3a7a, 0xd06a3a, 0x2a7a82, 0xe8e0d0], LEGS = [0x1a2233, 0x2a2a2c, 0x3a4a66, 0x4a3a2a, 0x15161a, 0x6a6a62];
+const KIT = ['Rogue', 'Barbarian', 'Mannequin_Medium'], HIDE = /Knife|Crossbow|Axe|Quiver|Shield/, HEIGHT = 1.8;
+const kit = [];   // [{ scene, clips, k }] per look; the Mannequin has no clips of its own and borrows the first look's (same Rig_Medium)
+const rig = new GLTFLoader();
+const GUN = { pistol: [0.04, 0.12, 0.2], rifle: [0.06, 0.1, 0.8] };
+const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.6 });
+/* A box gun held in the hand slot: barrel built along +Y, turned to the hand slot's -X, which is where the aiming pose points. */
+function gunMesh(kind) {
+  const [w, h, l] = GUN[kind], g = new THREE.Group(), box = (x, y, z, px, py, pz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), gunMat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); };
+  box(w, l, h, 0, l / 2, 0); box(w * 0.9, h * 1.2, w * 1.3, 0, -h * 0.5, -w * 0.4);
+  g.rotation.z = -Math.PI / 2;
+  return g;
+}
+
+/* The mannequin has no handslotr bone: give it a child of its hand posed like the other characters' slot. */
+function slotOn(handBone) {
+  const ref = kit[0].scene.getObjectByName('handslotr'), slot = new THREE.Group();
+  slot.position.copy(ref.position); slot.quaternion.copy(ref.quaternion); slot.scale.copy(ref.scale); handBone.add(slot);
+  return slot;
+}
 
 function pedView(p, scene) {
-  const r = mulberry(p.seed), pick = a => a[Math.floor(r() * a.length)], m = hex => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85 });
-  const skin = m(pick(SKIN)), top = m(p.isPlayer ? 0xb5202a : pick(TOPS)), leg = m(p.isPlayer ? 0x16181d : pick(LEGS)), hair = m(pick(HAIR)), shoe = m(p.isPlayer ? 0xe8e8e8 : 0x141414), sleeve = p.isPlayer || r() < 0.5 ? top : skin;
-  const node = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
-  const mesh = (parent, geo, mat, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = true; parent.add(o); return o; };
-  const root = new THREE.Group(), hips = node(root, 0, 0.95, 0), spine = node(hips, 0, 0.06, 0), head = node(spine, 0, 0.56, 0), build = 0.92 + r() * 0.2;
-  root.scale.set(build, 0.96 + r() * 0.1, build);
-  mesh(hips, PG.pelvis, leg, 0, 0.02, 0); mesh(spine, PG.torso, top, 0, -0.02, 0); mesh(spine, PG.neck, skin, 0, 0.53, 0);
-  mesh(head, PG.head, skin, 0, 0.1, 0); mesh(head, PG.eyes, EYES, 0, 0.1, 0); mesh(head, PG.hair, hair, 0, 0.115, -0.012);
-  if (!p.isPlayer && r() < 0.4) mesh(head, PG.long, hair, 0, 0.03, -0.075);
-  const limb = (parent, x, y, g1, m1, len, g2, m2, end, endMat) => { const a = node(parent, x, y, 0), b = node(a, 0, -len, 0); mesh(a, g1, m1); mesh(b, g2, m2); mesh(b, end, endMat, 0, end === PG.hand ? -0.29 : 0, 0); return [a, b]; };
-  const arms = [1, -1].map(s => limb(spine, s * 0.215, 0.44, PG.upper, top, 0.28, PG.fore, sleeve, PG.hand, skin));
-  const legs = [1, -1].map(s => limb(hips, s * 0.095, 0, PG.thigh, leg, 0.44, PG.shin, leg, PG.shoe, shoe));
-  scene.add(root);
-  const qT = new THREE.Quaternion(), qP = new THREE.Quaternion(), off = new THREE.Vector3();
-  let ph = r() * 6, lx = p.x, lz = p.z, sp = 0;
-  const ragBones = [head, arms[0][0], legs[0][0], arms[1][0], legs[1][0]];
+  const r = mulberry(p.seed), look = kit[Math.floor(r() * kit.length)], model = skeletonClone(look.scene), mixer = new THREE.AnimationMixer(model);
+  const tint = p.isPlayer ? new THREE.Color(1.5, 0.42, 0.4) : new THREE.Color().setHSL(r(), 0.35 * r(), 0.85 + 0.3 * r());
+  model.traverse(o => {
+    if (HIDE.test(o.name)) o.visible = false;
+    if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; o.material = o.material.clone(); o.material.color.copy(tint); }
+  });
+  const root = new THREE.Group(), s = look.k * (0.95 + 0.1 * r());
+  model.scale.setScalar(s); root.add(model); scene.add(root);
+  const hand = model.getObjectByName('handslotr') || slotOn(model.getObjectByName('handr')), act = {};
+  for (const c of look.clips) act[c.name] = mixer.clipAction(c);
+  let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, ph = r() * 6, lx = p.x, lz = p.z, sp = 0;
+  const forward = new THREE.Vector3(), qT = new THREE.Quaternion();
+  /* Crossfade to a clip. A once-clip runs `span` seconds (the sim's own timer) and holds its last frame; `tag` restarts it. */
+  const play = (name, once = 0, tag = '', span = 0) => {
+    const k = name + tag, a = act[name];
+    if (k === key) return a;
+    key = k; a.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity); a.clampWhenFinished = true;
+    a.timeScale = span ? a.getClip().duration / span : 1; a.time = 0;
+    if (cur) a.crossFadeFrom(cur, once && span < 0.6 ? 0.08 : 0.2, false);
+    a.play(); cur = a; return a;
+  };
   return (dt, cam) => {
     root.visible = p.state !== 'driving' && (p.isPlayer || Math.hypot(p.x - cam.x, p.z - cam.z) < 110);
     if (!root.visible) return;
-    for (const o of [spine, head, ...arms.flat(), ...legs.flat()]) o.rotation.set(0, 0, 0);
-    hips.position.y = 0.95;
-    if (p.rag) {
-      const t = p.rag[0].translation(); qT.copy(p.rag[0].rotation());
-      root.quaternion.copy(qT); root.position.copy(off.set(0, -1.2, 0).applyQuaternion(qT)).add(t);
-      qT.invert();
-      ragBones.forEach((b, i) => b.quaternion.copy(qP.copy(p.rag[i + 1].rotation()).premultiply(qT)));
-      for (const [, low] of [...arms, ...legs]) low.rotation.x = 0;
-      lx = p.x; lz = p.z; return;
+    if (p.weapon !== (gun && gun.userData.kind)) {
+      if (gun) hand.remove(gun);
+      gun = p.weapon && hand ? gunMesh(p.weapon) : null;
+      if (gun) { gun.userData.kind = p.weapon; gun.scale.setScalar(1 / s); hand.add(gun); }
     }
     sp += (Math.hypot(p.x - lx, p.z - lz) / Math.max(dt, 1e-3) - sp) * Math.min(1, dt * 10); lx = p.x; lz = p.z;
-    root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
-    const run = ss(2.2, 4.5, sp), amp = Math.min(1, sp / 1.4) * (0.5 + 0.45 * run);
-    ph += sp * dt * (Math.PI * 2 / (1.45 + 1.0 * run));
-    const s = Math.sin(ph), c = Math.cos(ph);
-    legs.forEach(([th, sh], i) => { const k = i ? -s : s, kc = i ? -c : c; th.rotation.x = -amp * k * 0.9 - 0.12 * run; sh.rotation.x = amp * (0.35 + 0.75 * Math.max(0, -kc)) * (1 + 0.8 * run); });
-    arms.forEach(([up, lo], i) => { const k = i ? -s : s; up.rotation.x = amp * k * 0.8; up.rotation.z = (i ? -1 : 1) * 0.07; lo.rotation.x = -0.25 - amp * (0.35 + 0.9 * run); });
-    hips.position.y = 0.95 - 0.035 * amp * Math.abs(c) - 0.02 * run; spine.rotation.x = 0.03 + 0.16 * run + 0.02 * amp; spine.rotation.y = -amp * s * 0.14;
-    const guard = p.state === 'fight' || p.strike || (p.isPlayer && p.state === 'idle' && p.cd > 0);
-    if (guard) {
-      arms.forEach(([up, lo], i) => { up.rotation.x = -0.95; up.rotation.z = (i ? 1 : -1) * 0.25; lo.rotation.x = -1.75; });
-      legs[0][0].rotation.x -= 0.2; legs[1][0].rotation.x += 0.15; legs[1][1].rotation.x += 0.2; spine.rotation.x += 0.1;
+    if (p.rag) {
+      if (!wasRag) { wasRag = true; play('Death_A', 1); }
+      const t = p.rag[0].translation(), q = p.rag[0].rotation();
+      forward.set(0, 1, 0).applyQuaternion(qT.set(q.x, q.y, q.z, q.w)); forward.y = 0;
+      if (forward.lengthSq() > 0.09) root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(forward.x, forward.z)); else root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
+      root.position.set(t.x, Math.max(p.y, t.y - 0.2), t.z);
+    } else {
+      wasRag = false; root.position.set(p.x, p.y, p.z); root.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, p.h);
+      const moving = sp > 0.3, aim = p.weapon && !moving ? (p.weapon === 'rifle' ? '2H_Ranged_Aiming' : '1H_Ranged_Aiming') : null;
+      if (p.strike) {
+        if (p.strike !== lastStrike) { lastStrike = p.strike; punches++; }
+        const kick = p.strike.type === 'kick';
+        play(kick ? 'Unarmed_Melee_Attack_Kick' : punches % 2 ? 'Unarmed_Melee_Attack_Punch_A' : 'Unarmed_Melee_Attack_Punch_B', 1, '#' + punches, kick ? 0.52 : 0.32);
+      } else if (p.state === 'stagger') play('Hit_A', 1, '', 0.6);
+      else if (p.state === 'getup') play('Lie_StandUp', 1, '', 1);
+      else if (p.state === 'entering') play('Interact', 1, '', 0.6);
+      else if (aim) play(aim);
+      else if (p.state === 'fight' && !moving) play('Unarmed_Idle');
+      else if (!moving) play('Idle');
+      else if (sp < 3) play('Walking_A').timeScale = clamp(sp / 1.5, 0.6, 1.6);
+      else play('Running_A').timeScale = clamp(sp / 4.5, 0.7, 1.5);
+      if (!p.strike) lastStrike = null;
     }
-    if (p.strike) {
-      const kick = p.strike.type === 'kick', k = Math.sin(Math.PI * Math.min(1, p.strike.t / (kick ? 0.52 : 0.32)));
-      if (kick) { legs[1][0].rotation.x = -1.55 * k; legs[1][1].rotation.x = 0.9 * (1 - k); spine.rotation.x = -0.3 * k; legs[0][1].rotation.x = 0.2 * k; }
-      else { arms[1][0].rotation.x = -0.95 - 0.6 * k; arms[1][0].rotation.z = 0.25 * (1 - k); arms[1][1].rotation.x = -1.75 * (1 - k); spine.rotation.y = 0.5 * k; spine.rotation.x += 0.12 * k; }
-    }
-    if (p.state === 'stagger') { const k = Math.max(0, 1 - p.t * 1.6); spine.rotation.x = -0.45 * k; head.rotation.x = -0.4 * k; arms.forEach(([up], i) => { up.rotation.z = (i ? -1 : 1) * 0.9 * k; }); }
-    if (p.state === 'getup') { const k = 1 - ss(0, 1, p.t); hips.position.y = 0.95 - 0.5 * k; spine.rotation.x = 1.1 * k; legs.forEach(([th, sh]) => { th.rotation.x = -1.3 * k; sh.rotation.x = 1.9 * k; }); arms.forEach(([up]) => { up.rotation.x = -0.9 * k; }); }
-    if (p.state === 'entering') { arms[1][0].rotation.x = -1.2; arms[1][1].rotation.x = -0.4; spine.rotation.x = 0.2; }
+    mixer.update(dt);
   };
 }
 
-export function createActors(scene, sim, glow) {
+export async function createActors(scene, sim, glow) {
+  if (!kit.length) {
+    const gltf = await Promise.all(KIT.map(n => rig.loadAsync(`./models/${n}.glb`)));
+    gltf.forEach(g => { const box = new THREE.Box3().setFromObject(g.scene); kit.push({ scene: g.scene, clips: g.animations.length ? g.animations : gltf[0].animations, k: HEIGHT / (box.max.y - box.min.y) }); });
+  }
   const views = [...sim.cars.map(c => carView(c, scene, glow)), ...[...sim.peds, sim.player].map(p => pedView(p, scene))];
   return (dt, cam) => { for (const v of views) v(dt, cam); };
 }

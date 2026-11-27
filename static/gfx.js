@@ -92,7 +92,7 @@ export async function createGfx(canvas, sim) {
   const lampLights = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xffb46a, 90, 24, 2); scene.add(l); return l; });
 
   const U = { refl: { value: null }, reflM: { value: new THREE.Matrix4() }, wet: { value: 1 } };
-  const world = buildWorld(scene, sim.map, U), actors = createActors(scene, sim, world.glow);
+  const world = buildWorld(scene, sim.map, U), actors = await createActors(scene, sim, world.glow);
   const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false);
 
   let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false;
