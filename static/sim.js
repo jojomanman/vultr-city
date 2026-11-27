@@ -112,7 +112,7 @@ export async function createSim(R, { seed = 7 } = {}) {
   const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
-  const sim = { map, world, cars: [], peds: [], bombs: [], barrels: [], player: null, events: [], time: 0, cash: 0, mode: 'ai', feed: [],
+  const sim = { map, world, cars: [], peds: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, cash: 0, mode: 'ai', feed: [],
     // mx/mz = move stick (world axes), look = aim stick, the rest are pedals, wheel and buttons
     pad: { mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false },
     stats: { broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
@@ -280,7 +280,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     world.createCollider(R.ColliderDesc.capsule(0.55, 0.28).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
     const p = { id: isPlayer ? 'you' : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,
       tough: rnd() < 0.3, seed: Math.floor(rnd() * 1e6), strike: null, cd: 0, mood: null, rag: null, car: null, push: null, lastHit: -99,
-      loop: Math.floor(rnd() * 3), wp: 0, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 2.4, pace: 1.15 + rnd() * 0.5 };
+      loop: Math.floor(rnd() * 3), wp: 0, home: 'walk', role: 'route', fear: null, wary: null, until: 0, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 2.4, pace: 1.15 + rnd() * 0.5 };
     return p;
   }
   function move(p, tx, tz, speed) {
@@ -373,9 +373,24 @@ export async function createSim(R, { seed = 7 } = {}) {
     if (!victim.isPlayer) victim.mood = victim.tough ? 'fight' : 'flee';
     for (const p of sim.peds) {
       if (p === victim || p.rag || p.state === 'driving' || hyp(p.x - sim.player.x, p.z - sim.player.z) > 15) continue;
-      p.mood = p.tough && rnd() < 0.5 ? 'fight' : 'flee';
-      if (p.state === 'walk') { p.state = p.mood; p.t = 0; }
+      p.mood = p.tough && rnd() < 0.5 ? 'fight' : 'flee'; p.fear = null;
+      if (CALM.has(p.state)) { p.state = p.mood; p.t = 0; }
     }
+  }
+  /* What people notice without being hit: every shot within 35 m and every blast within 45 m. The tough turn to look,
+     the rest run from the sound. Reads this tick's events (called last in step), so fire/explode need no hook. */
+  function hear() {
+    for (const e of sim.events) {
+      const boom = e.type === 'boom', x = boom ? e.x : e.fx, z = boom ? e.z : e.fz;
+      if (!boom && e.type !== 'shot') continue;
+      for (const p of sim.peds) {
+        if (!CALM.has(p.state) || hyp(p.x - x, p.z - z) > (boom ? 45 : 35)) continue;
+        if (p.tough) { p.wary = { x, z, until: sim.time + 2 }; continue; }
+        p.state = 'flee'; p.mood = 'flee'; p.t = 0; p.fear = { x, z };
+      }
+    }
+    for (const p of sim.peds) if (p.state === 'down' && p.hp <= 0 && !p.seen) { p.seen = true; sim.downed.push({ x: p.x, z: p.z, until: sim.time + 25 }); }
+    while (sim.downed.length && sim.downed[0].until < sim.time) sim.downed.shift();
   }
   // ---- things that blow up: grenades, fuel barrels, burning cars ----------------------------------------------
   const BLAST = { grenade: 7, barrel: 8, car: 9 };   // radius, m
@@ -436,34 +451,76 @@ export async function createSim(R, { seed = 7 } = {}) {
     const P = sim.player, dP = hyp(P.x - p.x, P.z - p.z);
     p.t += DT; p.cd -= DT;
     switch (p.state) {
-      case 'walk': {
-        const L = LOOPS[p.loop], w = L[p.wp], c = [(L[0][0] + L[2][0]) / 2, (L[0][1] + L[2][1]) / 2];
-        const tx = w[0] + Math.sign(w[0] - c[0]) * p.off * (p.loop === 2 ? -1 : 1), tz = w[1] + Math.sign(w[1] - c[1]) * p.off * (p.loop === 2 ? -1 : 1);
+      case 'walk': case 'jog': {
+        if (p.wary && wary(p)) break;
+        if (p.state === 'walk' && p.role === 'shopper' && p.t > p.until && lookAtShop(p)) break;
+        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; break; }
+        const L = LOOPS[p.loop], w = L[p.wp], c = [(L[0][0] + L[2][0]) / 2, (L[0][1] + L[2][1]) / 2], o = p.off * (p.loop === 2 ? -1 : 1);
+        let tx = w[0] + Math.sign(w[0] - c[0]) * o, tz = w[1] + Math.sign(w[1] - c[1]) * o;
+        for (const k of sim.downed) { const d = hyp(p.x - k.x, p.z - k.z); if (d < 4) { tx = p.x + (p.x - k.x) / (d || 1) * 3; tz = p.z + (p.z - k.z) / (d || 1) * 3; } }   // keep clear of someone lying there
         if (move(p, tx, tz, p.pace) < 1) p.wp = (p.wp + p.dir + 4) % 4;
         p.v = p.pace; break;
       }
+      case 'shop':   // standing at a window, looking in
+        halt(p); face(p, p.look.x, p.look.z); p.v = 0;
+        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; }
+        else if (p.t > p.until) { p.state = 'walk'; p.t = 0; p.until = 20; }   // not the same window again for 20 s
+        break;
+      case 'chat': {
+        if (p.wary && wary(p)) break;
+        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; break; }
+        const m = p.mate, d = move(p, p.spot.x, p.spot.z, 1.2);
+        if (d < 0.3) { halt(p); p.v = 0; face(p, m.x, m.z); } else p.v = 1.2;
+        break;
+      }
+      case 'back': {   // a drawn gun this close: a few steps away, eyes on him
+        const dx = p.x - P.x, dz = p.z - P.z, d = hyp(dx, dz) || 1;
+        p.body.setLinvel({ x: dx / d * 1.8, y: Math.min(p.body.linvel().y, 0), z: dz / d * 1.8 }, true); face(p, P.x, P.z); p.v = 0.4;
+        if (dP > 6.5 || !P.weapon || p.t > 4) { p.state = p.home; p.t = 0; }
+        break;
+      }
       case 'flee': {
-        let ax = p.x - P.x, az = p.z - P.z; const d = hyp(ax, az) || 1; ax /= d; az /= d;
+        const F = p.fear || P; let ax = p.x - F.x, az = p.z - F.z; const d = hyp(ax, az) || 1; ax /= d; az /= d;
         if (blocked(p.x + ax * 2.5, p.z + az * 2.5)) [ax, az] = blocked(p.x - az * 2.5, p.z + ax * 2.5) ? [az, -ax] : [-az, ax];   // slide along the wall
         move(p, p.x + ax * 5, p.z + az * 5, 4.4); p.v = 4.4;
-        if (p.t > 7 && dP > 25 || p.t > 14) { p.state = 'walk'; p.mood = null; p.wp = nearestWp(p); }
+        if (p.t > 7 && hyp(p.x - F.x, p.z - F.z) > 25 || p.t > 14) calm(p);
         break;
       }
       case 'fight':
-        if (P.state === 'driving' || P.rag || p.hp < 22 || p.t > 25 || dP > 30) { p.state = p.hp < 22 ? 'flee' : 'walk'; p.mood = null; p.t = 0; p.wp = nearestWp(p); break; }
+        if (P.state === 'driving' || P.rag || p.hp < 22 || p.t > 25 || dP > 30) { if (p.hp < 22) { p.state = 'flee'; p.t = 0; p.fear = null; } else calm(p); break; }
         if (dP > 1.05) { move(p, P.x, P.z, 3.5); p.v = 3.5; } else { halt(p); face(p, P.x, P.z); p.v = 0; if (p.cd <= 0) { startStrike(p, rnd() < 0.72 ? 'punch' : 'kick'); p.cd += 0.4 + rnd() * 0.6; } }
         break;
       case 'stagger':
         p.body.setLinvel({ x: p.push.x * (1 - p.t / 0.4), y: 0, z: p.push.z * (1 - p.t / 0.4) }, true); p.v = 0;
-        if (p.t > 0.4) { p.state = p.mood || 'walk'; p.t = 0; }
+        if (p.t > 0.4) { p.state = p.mood || p.home; p.t = 0; }
         break;
       case 'down':
-        if (p.t > (p.hp <= 0 ? 22 : 3.2)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.state = 'getup'; p.t = 0; }
+        if (p.t > (p.hp <= 0 ? 22 : 3.2)) { if (p.hp <= 0) { p.hp = 40; p.mood = 'flee'; } unrag(p); p.seen = false; p.state = 'getup'; p.t = 0; }
         break;
-      case 'getup': halt(p); p.v = 0; if (p.t > 1.1) { p.state = p.mood || 'walk'; p.t = 0; p.wp = nearestWp(p); } break;
+      case 'getup': halt(p); p.v = 0; if (p.t > 1.1) { p.state = p.mood || p.home; p.t = 0; p.wp = nearestWp(p); } break;
     }
   }
   const nearestWp = p => { const L = LOOPS[p.loop]; let b = 0; L.forEach((w, i) => { if (hyp(w[0] - p.x, w[1] - p.z) < hyp(L[b][0] - p.x, L[b][1] - p.z)) b = i; }); return b; };
+  const STATE_WORDS = { jog: 'jogging', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you' };
+  const CALM = new Set(['walk', 'jog', 'shop', 'chat']);
+  /* Back to what this person does: a talker returns to the spot only if it is still in the park or plaza and near
+     (a straight walk across the road to it would go through buildings); anyone else rejoins their loop. */
+  function calm(p) {
+    p.state = p.home; p.mood = null; p.fear = null; p.t = 0; p.wp = nearestWp(p);
+    if (p.home === 'chat' && hyp(p.x - p.spot.x, p.z - p.spot.z) > 20) p.spot = { x: p.x, z: p.z };
+  }
+  function wary(p) {   // a tough person turns toward a bang instead of running; true while they do
+    if (sim.time > p.wary.until) { p.wary = null; return false; }
+    halt(p); face(p, p.wary.x, p.wary.z); p.v = 0; return true;
+  }
+  /* A shopper stops at the first shopfront pane or place within 3.5 m of their loop and looks for 4 to 8 s. */
+  function lookAtShop(p) {
+    if ((Math.round(sim.time * 60) + p.seed) % 15) return false;
+    const near = (x, z) => hyp(p.x - x, p.z - z) < 3.5;
+    const t = sim.props.find(q => q.kind === 'glass' && !q.gone && near(q.x, q.z)) || PLACES.find(q => near(q.x, q.z));
+    if (!t) return false;
+    p.state = 'shop'; p.t = 0; p.look = t; p.until = 4 + (p.seed % 40) / 10; return true;
+  }
   function strikes(p) {
     if (!p.strike) return;
     const s = p.strike; s.t += DT;
@@ -573,13 +630,24 @@ export async function createSim(R, { seed = 7 } = {}) {
   const wallet = n => n % 4 === 0 ? 500 + (n * 37 % 8) * 100 : 20 + (n * 37 % 12) * 10;   // every fourth person carries real money, so a fight can pay like a car
   const P0 = sim.player = makePed(-88, 30, true);
   P0.h = P0.aim = Math.PI / 2; P0.weapon = 'pistol'; P0.gunCd = 0; P0.grenades = 6;
-  for (let i = 0; i < 16; i++) {
-    const p = makePed(0, 0, false), L = LOOPS[p.loop], w = L[p.wp], n = L[(p.wp + 3) % 4], k = rnd();
+  const open = (x, z) => map.trees.every(t => hyp(t.x - x, t.z - z) > 2) && hyp(x - map.fountain.x, z - map.fountain.z) > 5;
+  let spot;
+  for (let i = 0; i < 30; i++) {
+    const p = makePed(0, 0, false), talker = i < 6, kind = p.seed % 3;   // 3 talking pairs; the rest by seed: route walkers, shoppers, joggers
+    if (!talker && kind === 2) { p.role = 'jogger'; p.home = p.state = 'jog'; p.loop = p.seed % 2; p.pace = 3.2 + rnd() * 0.8; }
+    else if (!talker && kind === 1) p.role = 'shopper';
+    const L = LOOPS[p.loop], w = L[p.wp], n = L[(p.wp + 3) % 4], k = rnd();
     p.x = n[0] + (w[0] - n[0]) * k; p.z = n[1] + (w[1] - n[1]) * k; p.wp = p.dir > 0 ? p.wp : (p.wp + 3) % 4;
+    if (talker) {
+      if (!(i & 1)) { const r = i === 2 ? map.plaza : map.park; do { spot = { x: r.x0 + 9 + rnd() * (r.x1 - r.x0 - 18), z: r.z0 + 9 + rnd() * (r.z1 - r.z0 - 18) }; } while (!open(spot.x, spot.z)); }
+      p.role = 'talker'; p.home = p.state = 'chat'; p.spot = { x: spot.x + (i & 1 ? 0.55 : -0.55), z: spot.z };
+      if (i & 1) { p.mate = sim.peds[sim.peds.length - 1]; p.mate.mate = p; }
+      p.x = p.spot.x; p.z = p.spot.z;
+    }
     p.body.setTranslation({ x: p.x, y: groundH(p.x, p.z) + 0.03, z: p.z }, true);
     p.wallet = wallet(i); sim.peds.push(p);
   }
-  const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv'];
+  const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv', 'sedan', 'suv'];
   for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan']])
     makeCar(type, x, z, h, COLORS[Math.floor(rnd() * COLORS.length)]);
   types.forEach((type, i) => {
@@ -739,6 +807,7 @@ export async function createSim(R, { seed = 7 } = {}) {
         break;
       }
     }
+    hear();
   };
 
   /* The world as the model gets it: what is near and what just happened. Directions are compass points matching
@@ -752,7 +821,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       open: Object.fromEntries(['N', 'E', 'S', 'W'].map(k => [k, Math.round(sight(c || P, COMPASS[k.toLowerCase()], c ? 0.2 : 1, 80))])),
       car: c ? { id: c.id, type: c.type, kmh: Math.round(c.speed * 3.6), damage: Math.round(c.damage * 100), stolen: !!c.stolen } : null,
       cars: by(sim.cars.filter(o => o !== c), 7).map(o => ({ id: o.id, type: o.type, color: o.color, ...rel(o), state: o.blown ? 'wrecked' : o.damage >= 1 ? 'on fire' : o.driver ? 'driving' : 'parked', value: Math.round(o.T.value * (1 - 0.7 * o.damage)) })),
-      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), clear: clearLine(P.x, P.z, p.x, p.z), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
+      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), clear: clearLine(P.x, P.z, p.x, p.z), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : STATE_WORDS[p.state] || 'walking' })),
       places: PLACES.map(p => ({ name: p.name, ...rel(p) })),
       barrels: by(sim.barrels.filter(b => !b.gone), 3).map(b => ({ id: b.id, ...rel(b) })),
       props: by(sim.props.filter(p => !p.gone && p.kind !== 'glass' && p.kind !== 'fence'), 4).map(p => ({ id: p.id, kind: p.kind, ...rel(p) })),
