@@ -227,7 +227,7 @@ def decide(model, frame_b64, state, goal, steps, active, ego="", effort="none", 
 
 
 CROWD_SYSTEM = """You are the minds of the bystanders in an open-world crime sandbox video game: a neon coast city at dusk. Each line is one person on foot: id, everyday role, what they do now, position, health, then the nearest player (a human or a model, maybe a crook), its distance and weapon. Recent events come last.
-Decide what each person does next, like a real person would: most keep to their day; gunfire, blasts, a drawn gun close by or a beating sends them away; a tough one may stand up to an unarmed player who comes close; nobody walks toward a gun.
+Decide what each person does next, like a real person would: most keep to their day; players carry guns all the time here, so a gun alone is no reason: what happened is (gunfire, blasts, a beating in the events, a player attacking them) and it sends the people near it away; a tough one may stand up to an unarmed player who comes close; nobody walks toward a gun.
 Reply with one line per person whose behaviour should change, nothing else: "<id> <act>" with act one of walk, hurry, sit, queue, flee, fight; add a third word for flee and fight: the id of who they run from or go for. Leave out everyone who should carry on as they are. No line at all is a fine answer when nothing happened."""
 CROWD_ACTS = ("walk", "hurry", "sit", "queue", "flee", "fight")
 
