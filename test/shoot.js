@@ -23,7 +23,7 @@ const [width, height] = size.split('x').map(Number);
     log: o => console.log(JSON.stringify(o)),
     sample: async tag => {
       const s = await page.evaluate(() => { const C = window.CITY; if (!C) return null; const P = C.sim.player, A = C.AI, d = A.intent;
-        return { fps: C.fps, q: C.gfx.quality, t: Math.round(C.sim.time), cash: C.sim.cash, state: P.state, calls: A.calls, lat: A.lat.slice(-1)[0], goal: A.goal, motive: A.motive, steps: A.plan && A.plan.steps.map((t, i) => A.stat[i] + ' ' + t), intent: `${d.intent} -> ${d.target} (${d.verdict})`, by: A.ctl.by, inputs: A.ctl.stamps.length / 10, ctlLat: A.ctl.lat.slice(-1)[0], replans: A.replans, pad: { ...C.sim.pad }, err: A.err, scripted: A.scripted, stats: C.sim.stats }; });
+        return { fps: C.fps, q: C.gfx.quality, t: Math.round(C.sim.time), cash: C.sim.cash, state: P.state, pos: [Math.round(P.x), Math.round(P.z)], hp: Math.round(P.hp), calls: A.calls, lat: A.lat.slice(-1)[0], goal: A.goal, motive: A.motive, steps: A.plan && A.plan.steps.map((t, i) => A.stat[i] + ' ' + t), intent: `${d.intent} -> ${d.target} (${d.verdict})`, by: A.ctl.by, inputs: A.ctl.stamps.length / 10, ctlLat: A.ctl.lat.slice(-1)[0], replans: A.replans, pad: { ...C.sim.pad }, err: A.err, scripted: A.scripted, stats: C.sim.stats }; });
       samples.push({ tag, ...s }); console.log(JSON.stringify({ tag, ...s })); return s;
     } };
   let failure = null;
