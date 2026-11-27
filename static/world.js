@@ -318,7 +318,7 @@ export function buildWorld(scene, map, U) {
   inst(leaf, new THREE.MeshStandardMaterial({ color: 0x1f4a2a, roughness: 0.8, alphaMap: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), ry: t.h, s: V(t.s, t.s * 0.9, t.s), color: 0x1f4a2a + (Math.floor(t.h * 40) << 8) })));
   /* A fountain, not a drum: stone basin with a rim, a bowl on a column, a jet, and a sheet of water falling from the
      bowl's edge into the pool. The collider in sim.js stays the basin's box. */
-  const fo = map.fountain, at = [{ p: V(fo.x, CURB, fo.z) }], stone = new THREE.MeshStandardMaterial({ color: 0x8d8a82, roughness: 0.78 });
+  const fo = map.fountain, at = [{ p: V(fo.x, CURB, fo.z) }];
   const pool = new THREE.MeshStandardMaterial({ color: 0x2f7f96, roughness: 0.08, metalness: 0.2, emissive: 0x0b3442 }), fallN = fallTexture();
   const spray = new THREE.MeshBasicMaterial({ color: 0xd8f4ff, transparent: true, opacity: 0.55, alphaMap: fallN, side: THREE.DoubleSide, depthWrite: false });
   inst(new THREE.CylinderGeometry(fo.r, fo.r + 0.12, 0.6, 32).translate(0, 0.3, 0), stone, at);
