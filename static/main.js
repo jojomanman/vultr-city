@@ -153,14 +153,53 @@ addEventListener('keydown', e => {
   if (e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => keys.clear());
-canvas.addEventListener('pointermove', e => { if (e.buttons) gfx.orbit(e.movementX * 0.006); });
+addEventListener('blur', () => { keys.clear(); touch.held.clear(); });
+/* Touch: a floating stick on the left, a drag on the right half orbits the camera, buttons under the right thumb. Each finger is
+   its own pointerId, so steering, shooting and looking around work at once. They write `touch`; input() folds it into the same pad. */
+const touch = { fw: 0, rt: 0, held: new Set() }, drag = new Map(), STICK_R = 56;
+canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && e.clientX > innerWidth / 2) drag.set(e.pointerId, e.clientX); });
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'touch') { if (e.buttons) gfx.orbit(e.movementX * 0.006); return; }
+  const x = drag.get(e.pointerId);   // movementX is not reliable for touch on Safari
+  if (x !== undefined) { drag.set(e.pointerId, e.clientX); gfx.orbit((e.clientX - x) * 0.006); }
+});
+for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => drag.delete(e.pointerId));
+const stick = $('stick'), knob = $('knob');
+let stickId = null, sx = 0, sy = 0;
+stick.addEventListener('pointerdown', e => {
+  if (stickId !== null) return;
+  stickId = e.pointerId; sx = e.clientX; sy = e.clientY; stick.setPointerCapture(e.pointerId);
+  knob.style.cssText = `display:block; left:${sx}px; top:${sy}px`;   // the stick sits where the thumb lands
+});
+stick.addEventListener('pointermove', e => {
+  if (e.pointerId !== stickId) return;
+  let dx = (e.clientX - sx) / STICK_R, dy = (e.clientY - sy) / STICK_R; const m = Math.hypot(dx, dy);
+  if (m > 1) { dx /= m; dy /= m; }
+  touch.rt = dx; touch.fw = -dy;
+  knob.firstChild.style.transform = `translate(${dx * STICK_R}px, ${dy * STICK_R}px)`;
+});
+for (const t of ['pointerup', 'pointercancel']) stick.addEventListener(t, e => {
+  if (e.pointerId !== stickId) return;
+  stickId = null; touch.fw = touch.rt = 0; knob.style.display = 'none'; knob.firstChild.style.transform = '';
+});
+for (const b of document.querySelectorAll('#pads button')) {
+  b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); touch.held.add(b.dataset.b); });
+  for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => touch.held.delete(b.dataset.b));
+}
+function touchOn() {   // a coarse pointer at load, else the first real touch: show the controls and hand the player the pad
+  if (document.body.classList.contains('touch')) return;
+  document.body.classList.add('touch');
+  if (sim.mode === 'ai') $('mode').click();
+}
+addEventListener('touchstart', touchOn, { once: true, passive: true });
+for (const t of ['contextmenu', 'gesturestart']) addEventListener(t, e => { if (document.body.classList.contains('touch')) e.preventDefault(); });
 function input() {
-  const k = c => keys.has(c) ? 1 : 0, fw = k('KeyW') - k('KeyS'), rt = k('KeyD') - k('KeyA'), h = gfx.heading;
+  const k = c => keys.has(c) ? 1 : 0, b = (c, n) => !!k(c) || touch.held.has(n), clamp = v => Math.max(-1, Math.min(1, v)), h = gfx.heading;
+  const fw = clamp(k('KeyW') - k('KeyS') + touch.fw), rt = clamp(k('KeyD') - k('KeyA') + touch.rt);
   pad.mx = Math.sin(h) * fw - Math.cos(h) * rt; pad.mz = Math.cos(h) * fw + Math.sin(h) * rt;   // camera-relative; screen right is -x at heading 0
-  pad.run = !!(k('ShiftLeft') || k('ShiftRight'));
-  pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = !!k('Space');   // Space: handbrake in a car, jump on foot
-  pad.enter = !!k('KeyF'); pad.punch = !!k('KeyJ'); pad.kick = !!k('KeyK'); pad.shoot = !!k('KeyL'); pad.swap = !!k('KeyQ'); pad.throw = !!k('KeyG');
+  pad.run = !!(k('ShiftLeft') || k('ShiftRight')) || Math.hypot(touch.fw, touch.rt) > 0.8;   // the stick runs when pushed near its rim
+  pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = b('Space', 'jump');   // Space: handbrake in a car, jump on foot
+  pad.enter = b('KeyF', 'enter'); pad.punch = b('KeyJ', 'punch'); pad.kick = b('KeyK', 'kick'); pad.shoot = b('KeyL', 'shoot'); pad.swap = b('KeyQ', 'swap'); pad.throw = b('KeyG', 'throw');
   pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * 6));   // the gun follows the camera you drag
 }
 $('mode').onclick = () => {
@@ -234,6 +273,7 @@ function hud() {
 let last = performance.now(), acc = 0, frames = 0, fpsAt = last, slow = 0, autoQ = !params.get('q'), hudAt = 0;
 if (params.get('q')) { gfx.setQuality(params.get('q')); $('quality').value = params.get('q'); }
 if (params.get('human')) $('mode').click();
+if (matchMedia('(pointer: coarse)').matches) touchOn();
 $('load').remove();
 function frame(now) {
   requestAnimationFrame(frame);

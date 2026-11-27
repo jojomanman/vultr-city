@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <script>if (!location.pathname.endsWith('/')) location.replace(location.pathname + '/' + location.search);</script>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:">
 <title>Vultr City</title>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
@@ -43,10 +43,25 @@
   #keys { left: 50%; transform: translateX(-50%); bottom: 18px; color: var(--dim); padding: 8px 14px; display: none; } #keys b { color: var(--ink); }
   #load { position: fixed; inset: 0; display: grid; place-items: center; background: #07080c; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); z-index: 5; }
   @media (max-width: 900px) { #ai { width: 250px; } #feed, .hide-s { display: none; } }
+  #stick, #pads, #knob { display: none; }
+  body.touch, body.touch * { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  body.touch #stick { display: block; position: fixed; left: 0; bottom: 0; width: 45%; height: 60%; }
+  #knob { position: fixed; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25); background: rgba(10, 12, 18, 0.3); pointer-events: none; }
+  #knob i { position: absolute; left: 32px; top: 32px; width: 44px; height: 44px; border-radius: 50%; background: rgba(255, 255, 255, 0.55); }
+  body.touch #pads { display: grid; position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); grid-template-columns: repeat(3, 60px); gap: 10px; }
+  #pads button { height: 60px; padding: 0; border-radius: 50%; font-size: 11px; font-weight: 700; background: var(--glass); }
+  #pads button[data-b=shoot] { background: var(--pink); border-color: var(--pink); } #pads button:active { background: var(--cyan); color: #07080c; }
+  body.touch #bar { left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom)); }
+  @media (max-width: 900px), (max-height: 500px) {
+    #stats { left: 8px; top: 8px; min-width: 0; padding: 6px 10px; } #cash { font-size: 18px; } #speed { font-size: 14px; } #hp { margin: 3px 0 4px; } #tally { font-size: 11px; }
+    #ai { right: 8px; top: 8px; width: auto; max-width: 52%; padding: 6px 10px; } #ai > :not(h1) { display: none; } #ai h1 { margin: 0; font-size: 12px; }
+    #keys { display: none !important; } body.touch #bar { left: 8px; top: 96px; transform: none; bottom: auto; padding: 4px 6px; } #bar #model, #fps { display: none; } #bar button, #bar select { padding: 5px 8px; font-size: 11px; }
+  }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="stick"></div><div id="knob"><i></i></div>
 <div id="load">Loading Vultr City</div>
 
 <div class="card" id="stats">
@@ -74,6 +89,8 @@
   <span id="fps"></span>
 </div>
 <div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · <b>G</b> grenade · drag to aim · sell stolen cars at the Chop shop</div>
+
+<div id="pads"><button data-b="swap">Swap</button><button data-b="throw">Nade</button><button data-b="enter">Car</button><button data-b="kick">Kick</button><button data-b="jump">Jump</button><button data-b="punch">Punch</button><span></span><span></span><button data-b="shoot">Shoot</button></div>
 
 <script type="module" src="main.js"></script>
 </body>
