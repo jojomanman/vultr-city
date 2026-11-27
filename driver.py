@@ -34,7 +34,7 @@ PLAN_SYSTEM = WORLD + """
 Level 1 is your long-term goal (lives about a minute) with the motive behind it. Level 2 is 3 to 5 ordered steps toward it, each at most 8 words, concrete outcomes (steal car3, sell it at the chop_shop, rob ped2, blow up barrel1).
 Reply with ONLY one JSON object, no prose:
 {"goal": "long-term goal, max 12 words", "motive": "villain motive, max 8 words", "steps": ["step 1", "step 2", ...]}
-Prefer targets that are near and keep still (people sitting, queuing, chatting or standing, parked cars): someone walking or jogging keeps the gap and is hard to reach.
+In a car, plan car steps (drive to a place, sell the car at the chop_shop, get out); people can only be hit on foot. Prefer targets that are near and keep still (people sitting, queuing, chatting or standing, parked cars): someone walking or jogging keeps the gap and is hard to reach.
 When "failed" is given, that step did not work for the reason stated: plan around it. When "event" is given, something big happened: reconsider the goal. Vary what you do; do not repeat one loop forever."""
 
 DECIDE_SYSTEM = WORLD + """
@@ -119,6 +119,8 @@ car | free 28 5 6 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, b
 car | free 9 4 8 | rays 21 m: ahead 9, ahead-right 21, right 8, behind-right 21, behind 21, behind-left 21, left 4, ahead-left 6 | v 14.0 | turning no | ok | route ahead, 60 m, closing | turn_needed_deg 0 | drive there > 59700n
 car | free 0 3 9 | rays 5 m: ahead 0.2, ahead-right 0.5, right 5, behind-right 5, behind 5, behind-left 5, left 3.0, ahead-left 0.4 | v 0.1 | turning no | blocked_ahead building | ok | route right 30 deg, 15 m, not closing | turn_needed_deg 30 | drive there > 10100n
 car | free 6 12 2 | rays 14 m: ahead 6, ahead-right 3.0, right 2.0, behind-right 14, behind 14, behind-left 14, left 12, ahead-left 14 | v 9.0 | turning no | ok | route ahead, 40 m, closing | turn_needed_deg 0 | drive there > 54300n
+car | free 30 9 12 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 0.0 | turning no | ok | route behind left 138 deg, 23 m, not closing | turn_needed_deg -138 | drive there > 80100n
+car | free 25 10 8 | rays 5 m: ahead 5, ahead-right 5, right 5, behind-right 5, behind 5, behind-left 5, left 5, ahead-left 5 | v 0.0 | turning no | ok | route slightly right 6 deg, 120 m, not closing | turn_needed_deg 6 | drive there > 90600n
 car | free 9 8 6 | rays 21 m: ahead 9, ahead-right 12, right 6, behind-right 21, behind 21, behind-left 21, left 8, ahead-left 14 | v 14.0 | turning no | ok | route ahead, 60 m, closing | turn_needed_deg 0 | brake now: stopping takes 21 m, 9 m free ahead | drive there > 59300n
 car | free 6 3 10 | rays 14 m: ahead 6, ahead-right 14, right 10, behind-right 14, behind 14, behind-left 14, left 3.0, ahead-left 4 | v 9.0 | turning no | ok | route slightly left 5 deg, 40 m, closing | turn_needed_deg -5 | brake now: stopping takes 10 m, 4 m free ahead | drive there > 59700n""".split("\n")]}
 USES = {False: {"n": "none", "f": "fire", "p": "punch", "k": "kick", "e": "enter", "g": "throw", "s": "swap", "j": "jump"}, True: {"n": "none", "x": "exit"}}

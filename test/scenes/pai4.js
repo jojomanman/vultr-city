@@ -37,7 +37,7 @@ module.exports = async (page, { wait, log }) => {
         why: r.failed, key: prev.key, kind: prev.kind, target_v: tv && +tv.toFixed(1), dist: prev.dist && +prev.dist.toFixed(1), want: want(prev), state: prev.state, line: prev.line });
       log(steps[steps.length - 1]); stepAt = r.t;
     }
-    if (s % 20 === 19) log({ t: r.t, state: r.state, done: r.done, lost: r.lost, stuck: r.stuck, loops: r.loops, per_s: r.per_s, err: r.err, step: r.plan && r.plan[r.active], raw: r.raw });
+    if (s % 20 === 19) log({ t: r.t, state: r.state, done: r.done, lost: r.lost, stuck: r.stuck, loops: r.loops, per_s: r.per_s, err: r.err, step: r.plan && r.plan[r.active], raw: r.raw, line: r.line });
     prev = last = r;
     if (mode === 'drive' && reached !== null) break;
   }
