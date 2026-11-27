@@ -69,8 +69,8 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('drive_to chop_shop sells the car', sim.act.status === 'done' && sim.cash > cash0 && !P.car, `${tDrive.toFixed(1)} s, crashes ${sim.stats.crashes}, cash ${sim.cash}, ${sim.act.why}`);
   const foe = sim.peds.filter(p => p.state === 'walk').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
   sim.setAction({ action: 'attack', target: foe.id });
-  const tFight = until(sim, 60, () => sim.act.status !== 'running');
-  check('attack knocks a person out (ragdoll)', sim.act.status === 'done' && foe.hp <= 0 && foe.rag?.length === 6 && sim.stats.kos === 1, `${tFight.toFixed(1)} s, hp ${foe.hp.toFixed(0)}, ${sim.act.why}`);
+  const cashF = sim.cash, carried = foe.wallet, tFight = until(sim, 60, () => sim.act.status !== 'running');
+  check('attack knocks a person out (ragdoll)', sim.act.status === 'done' && foe.hp <= 0 && foe.rag?.length === 6 && sim.stats.kos === 1 && carried > 0 && sim.cash === cashF + carried && foe.wallet === 0, `${tFight.toFixed(1)} s, hp ${foe.hp.toFixed(0)}, ${sim.act.why}`);
   run(sim, 24);
   check('knocked-out person gets up again', !foe.rag && foe.state !== 'down');
   sim.setAction({ action: 'run_to', target: 'pier' });
@@ -81,6 +81,23 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   P.hp = 5; const tough = sim.peds.find(p => p.state === 'walk'); tough.body.setTranslation({ x: P.x + 1, y: 0.2, z: P.z }, true); sim.step(); tough.state = 'fight'; tough.t = 0; tough.hp = 100;
   sim.setAction({ action: 'wait' }); until(sim, 20, () => sim.stats.knocked > 0);
   check('player knocked out respawns at the hotel', sim.stats.knocked === 1 && P.hp === 100, `hp ${P.hp}`);
+}
+{ // the chop shop is just behind the car on the same street: it turns round (a lap round the block took 94 s)
+  const sim = await createSim(RAPIER), P = sim.player;
+  const car = sim.cars.filter(c => !c.driver).sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
+  sim.setAction({ action: 'enter_vehicle', target: car.id }); until(sim, 60, () => sim.act.status !== 'running');
+  car.body.setTranslation({ x: -60, y: car.y + 0.1, z: -51 }, true); car.body.setRotation({ x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) }, true); car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  run(sim, 0.5);
+  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
+  const tTurn = until(sim, 60, () => sim.act.status !== 'running');
+  check('goal behind on the same street: turns round and sells', sim.act.status === 'done' && sim.cash > 0 && tTurn < 30, `${tTurn.toFixed(1)} s ${sim.act.why}`);
+  const next = sim.cars.find(c => !c.driver), cash1 = sim.cash;
+  sim.setAction({ action: 'enter_vehicle', target: next.id }); until(sim, 90, () => sim.act.status !== 'running');
+  next.body.setTranslation({ x: -33, y: next.y + 0.1, z: -41.8 }, true); next.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true); next.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  run(sim, 0.5);
+  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
+  const tNear = until(sim, 60, () => sim.act.status !== 'running');
+  check('parked at the kerb by the chop shop: sells there, no lap', sim.act.status === 'done' && sim.cash > cash1 && tNear < 15, `${tNear.toFixed(1)} s ${sim.act.why}`);
 }
 { // soak: 3 minutes of traffic and pedestrians, nothing explodes
   const sim = await createSim(RAPIER, { seed: 11 }); const t0 = performance.now();

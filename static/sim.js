@@ -326,7 +326,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       return;
     }
   }
-  function knockedOut(o) { const loot = 20 + Math.floor(rnd() * 12) * 10; sim.cash += loot; sim.stats.kos++; say(`knocked out ${o.id}, took $${loot}`); sim.events.push({ type: 'cash', amount: loot }); }
+  function knockedOut(o) { const loot = o.wallet; o.wallet = 0; sim.cash += loot; sim.stats.kos++; say(`knocked out ${o.id}, took $${loot}`); sim.events.push({ type: 'cash', amount: loot }); }
   /* Violence has witnesses: the victim and anyone tough nearby fight back, everyone else runs. */
   function provoke(victim) {
     if (!victim.isPlayer) victim.mood = victim.tough ? 'fight' : 'flee';
@@ -425,6 +425,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     return true;
   }
   function planRoute(c, goal) {   // lanes from where the car is to the goal's road point, never reversing at a node
+    if (hyp(goal.x - c.x, goal.z - c.z) < 14) return [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }];   // as good as there: no lanes (a car parked by the goal was sent round the block)
     let best = null;
     for (const [a, b] of [...EDGES, ...EDGES.map(e => [e[1], e[0]])]) {
       const l = lane(a, b), k = clamp(((c.x - l.s.x) * l.dx + (c.z - l.s.z) * l.dz), 0, l.len), px = l.s.x + l.dx * k, pz = l.s.z + l.dz * k;
@@ -440,6 +441,10 @@ export async function createSim(R, { seed = 7 } = {}) {
     const { l: L0, k: k0 } = best, path = [{ x: c.x, z: c.z }, pt(L0, Math.min(L0.len, k0 + 7))];
     const same = (L0.a === ge.u && L0.b === ge.v) || (L0.a === ge.v && L0.b === ge.u);
     if (same && along(L0) > k0 + 7) return [...path, pt(L0, along(L0))];
+    if (same) {   // the goal is behind on this very street: turn round rather than lap the block
+      const R = lane(L0.b, L0.a), kr = clamp((c.x - R.s.x) * R.dx + (c.z - R.s.z) * R.dz, 0, R.len);
+      if (along(R) > kr + 7) return [{ x: c.x, z: c.z }, pt(R, kr + 7), pt(R, along(R))];
+    }
     const key = (a, b) => a * 8 + b, prev = new Map([[key(L0.a, L0.b), null]]), q = [[L0.a, L0.b]];
     while (q.length) {
       const [a, b] = q.shift();
@@ -592,13 +597,14 @@ export async function createSim(R, { seed = 7 } = {}) {
   }
 
   // ---- population -----------------------------------------------------------------------------------------
+  const wallet = n => n % 4 === 0 ? 500 + (n * 37 % 8) * 100 : 20 + (n * 37 % 12) * 10;   // every fourth person carries real money, so a fight can pay like a car
   const P0 = sim.player = makePed(-88, 30, true);
   P0.h = Math.PI / 2;
   for (let i = 0; i < 16; i++) {
     const p = makePed(0, 0, false), L = LOOPS[p.loop], w = L[p.wp], n = L[(p.wp + 3) % 4], k = rnd();
     p.x = n[0] + (w[0] - n[0]) * k; p.z = n[1] + (w[1] - n[1]) * k; p.wp = p.dir > 0 ? p.wp : (p.wp + 3) % 4;
     p.body.setTranslation({ x: p.x, y: groundH(p.x, p.z) + 0.03, z: p.z }, true);
-    sim.peds.push(p);
+    p.wallet = wallet(i); sim.peds.push(p);
   }
   const types = ['sedan', 'sport', 'suv', 'sedan', 'sport', 'sedan', 'suv'];
   for (const [x, z, h, type] of [[-50, -41.8, Math.PI / 2, 'sport'], [30, -41.8, Math.PI / 2, 'sedan'], [-30, -54.2, -Math.PI / 2, 'suv'], [55, 41.8, -Math.PI / 2, 'sport'], [-90.2, 8, 0, 'sedan'], [6.2, -15, Math.PI, 'suv'], [77.8, 20, 0, 'sedan']])
@@ -606,7 +612,7 @@ export async function createSim(R, { seed = 7 } = {}) {
   types.forEach((type, i) => {
     const e = EDGES[i % EDGES.length], l = i % 2 ? lane(e[0], e[1]) : lane(e[1], e[0]), k = 0.25 + rnd() * 0.5, x = l.s.x + l.dx * l.len * k, z = l.s.z + l.dz * l.len * k;
     const c = makeCar(type, x, z, Math.atan2(l.dx, l.dz), COLORS[Math.floor(rnd() * COLORS.length)]), d = makePed(x, z, false);
-    sim.peds.push(d); seat(d, c);
+    d.wallet = wallet(i + 1); sim.peds.push(d); seat(d, c);
     Object.assign(c, { path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 } });
   });
   for (const c of sim.cars) if (!c.brain) applyControls(c, { handbrake: true });
@@ -656,7 +662,7 @@ export async function createSim(R, { seed = 7 } = {}) {
       car: P.car && P.state === 'driving' ? { id: P.car.id, type: P.car.type, kmh: Math.round(P.car.speed * 3.6), damage: Math.round(P.car.damage * 100), stolen: !!P.car.stolen } : null,
       doing: a ? { action: a.name, target: a.target, status: a.status, ...(a.why && { problem: a.why }), secs: Math.round(a.t) } : null,
       cars: by(sim.cars.filter(c => c !== P.car), 7).map(c => ({ id: c.id, type: c.type, color: c.color, ...rel(c), state: c.damage >= 1 ? 'wrecked' : c.driver ? 'driving' : 'parked', value: Math.round(c.T.value * (1 - 0.7 * c.damage)) })),
-      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
+      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
       places: PLACES.map(p => ({ name: p.name, ...rel(p) })),
       events: sim.feed.slice(-4).map(f => f.text),
     };
