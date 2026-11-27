@@ -282,10 +282,13 @@ def parse_decide(text):
 _jev = threading.local()   # one kept-alive connection per worker thread: a new one costs a round trip through the tunnel, a quarter of the call
 
 
+JEV_SHOTS = 20   # a slot on the Jev CPU server holds 4096 tokens: all 40 on-foot examples with their candidates are 6047
+
+
 def jev(line, driving, timeout=3):
     """The inputs from the Jev model on llama-server: no image, one state line in, six grammar-constrained tokens out.
     Rules and examples never change, so each slot keeps them in its KV cache and evaluates only the last line."""
-    turns = [m for q, a in SHOTS[driving] for m in ({"role": "user", "content": ask(q, driving)}, {"role": "assistant", "content": a})]
+    turns = [m for q, a in SHOTS[driving][:JEV_SHOTS] for m in ({"role": "user", "content": ask(q, driving)}, {"role": "assistant", "content": a})]
     body = json.dumps({"max_tokens": 6, "temperature": 0, "grammar": GRAMMAR[driving], "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
                        "messages": [{"role": "system", "content": CONTROL_SYSTEM[driving]}, *turns, {"role": "user", "content": ask(line, driving)}]})
     for fresh in (False, True):
