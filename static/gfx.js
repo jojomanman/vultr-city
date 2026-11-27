@@ -109,7 +109,10 @@ export async function createGfx(canvas, sim) {
   const barrelGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.9, 16), barrelMat = new THREE.MeshStandardMaterial({ color: 0xd2281e, roughness: 0.4, metalness: 0.65 });
   const barrels = sim.barrels.map(() => { const m = new THREE.Mesh(barrelGeo, barrelMat); m.castShadow = true; scene.add(m); return m; });
   const bombGeo = new THREE.SphereGeometry(0.08, 10, 8), bombMat = new THREE.MeshStandardMaterial({ color: 0x2c3a22, roughness: 0.6, emissive: 0xff3010, emissiveIntensity: 0.6 });
-  const bombs = Array.from({ length: 6 }, () => { const m = new THREE.Mesh(bombGeo, bombMat); scene.add(m); return m; });
+  const bombs = Array.from({ length: 10 }, () => { const m = new THREE.Mesh(bombGeo, bombMat); scene.add(m); return m; });
+  // Where a bomb let go now would land: a ring on the ground under the heli, from its velocity and free fall.
+  const mark = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.3, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff4020, transparent: true, opacity: 0.75, depthWrite: false }));
+  mark.visible = false; scene.add(mark);
   /* The police the player can see coming: a helicopter with a searchlight on its light point, spike strips, and a
      red-blue flash over the nearest police car on duty (one light, so a chase costs one light, not one per car). */
   const dark = new THREE.MeshStandardMaterial({ color: 0x1c2330, roughness: 0.5, metalness: 0.4 }), spikeMat = new THREE.MeshStandardMaterial({ color: 0x9aa2ad, roughness: 0.4, metalness: 0.8 });
@@ -234,7 +237,14 @@ export async function createGfx(canvas, sim) {
     flash.intensity *= Math.exp(-dt * 8);
     barrels.forEach((m, i) => { const b = sim.barrels[i]; m.visible = !b.gone; if (!b.gone) { m.position.copy(b.body.translation()); m.quaternion.copy(b.body.rotation()); } });
     propViewsStep();
-    bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) m.position.set(b.x, b.y, b.z); });
+    bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) { m.position.set(b.x, b.y, b.z); m.scale.setScalar(b.heli ? 2.5 : 1); } });
+    const hc = sim.player.state === 'driving' && sim.player.car?.kind === 'heli' && sim.player.car;
+    mark.visible = !!hc && hc.y - hc.T.hy - groundH(hc.x, hc.z) > 2;   // the mirror has no c.alt
+    if (mark.visible) {
+      const y0 = hc.y - hc.T.hy - 0.45, t = Math.sqrt(2 * Math.max(0.1, y0 - groundH(hc.x, hc.z)) / 9.81) + 0.1;   // ~1 m/s down at release
+      const x = hc.x + hc.vx * t, z = hc.z + hc.vz * t;
+      mark.position.set(x, groundH(x, z) + 0.08, z);
+    }
     toys(dt, time);
     helis.forEach((v, i) => {
       const h = sim.helis[i]; v.g.visible = h.on;

@@ -153,7 +153,7 @@ async function decide(now, frame) {
 const TURN_DEG = [0, 8, 30, 70, 150];
 function press({ bars: [a, b, t, hb, power], use }, driving, aim0) {
   const p = idle();
-  if (driving) { p.throttle = a; p.brake = b; p.steer = t; p.handbrake = hb > 0.5; p.enter = use === 'exit'; }
+  if (driving) { p.throttle = a; p.brake = b; p.steer = t; p.handbrake = hb > 0.5; p.enter = use === 'exit'; p.throw = use === 'drop'; }
   else {
     const h = sim.player.aim, s = Math.sin(h), c = Math.cos(h);
     p.mx = a * s - b * c; p.mz = a * c + b * s; p.run = Math.abs(a) > 0.75;
@@ -433,7 +433,7 @@ function hud() {
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
   const bots = sim.players.filter(q => q.ai).length, people = sim.players.length - bots;
   $('online').innerHTML = net.sim ? `<b>${people}</b> ${people === 1 ? 'player' : 'players'} online · <b>${bots}</b> AI` : '';
-  const kit = `<b>${P.weapon || 'fists'}</b>${P.ammo[P.weapon] != null ? ` ${P.ammo[P.weapon]}` : ''} · <b>${P.grenades}</b> grenades${P.stickies ? ` · <b>${P.stickies}</b> sticky (${P.throwable === 'sticky' ? 'on G' : '8 picks'})` : ''}${P.score ? ` · stunts <b>${P.score}</b>` : ''}${P.car?.toy ? ' · <b>L</b> rocket boost, <b>J</b> spring hop' : ''}`;
+  const kit = `<b>${P.weapon || 'fists'}</b>${P.ammo[P.weapon] != null ? ` ${P.ammo[P.weapon]}` : ''} · <b>${P.grenades}</b> grenades${P.stickies ? ` · <b>${P.stickies}</b> sticky (${P.throwable === 'sticky' ? 'on G' : '8 picks'})` : ''}${P.score ? ` · stunts <b>${P.score}</b>` : ''}${P.car?.toy ? ' · <b>L</b> rocket boost, <b>J</b> spring hop' : ''}${P.state === 'driving' && P.car.kind === 'heli' ? ` · <b>${P.bombs}</b> bombs (G)` : ''}`;
   $('tally').innerHTML = net.sim ? kit : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · ${kit}`;
   $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`

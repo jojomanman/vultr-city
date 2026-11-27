@@ -98,4 +98,25 @@ const stand = (sim, x, z, y = 0.3) => { sim.player.body.setTranslation({ x, y, z
   check('mirror: rider on the bike, bike in place', mA.state === 'driving' && mA.car === mb && Math.hypot(mb.x - bk.x, mb.z - bk.z) < 0.05 && mb.spin.every(Number.isFinite), `${mA.state} ${f1(mb.x - bk.x)}`);
   check('mirror: boat afloat at the server pose', Math.abs(mirror.cars[boat].y - sim.cars[boat].y) < 0.02, f1(mirror.cars[boat].y));
 }
+{ // bombs from the helicopter (a blast would do > 0.5 damage): G drops one with the heli's velocity, it goes off on impact, 1.5 s apart, refills, on the wire
+  const sim = await fresh(), P = sim.player, pad = sim.pad, c = sim.cars.find(c => c.kind === 'heli');
+  run(sim, 1); stand(sim, ...side(c)); tap(sim); run(sim, 0.8);
+  const drop = () => { pad.throw = true; sim.step(); pad.throw = false; sim.step(); };
+  drop(); check('no bomb on the ground', P.bombs === 4 && !sim.bombs.length, `bombs ${P.bombs}`);
+  pad.handbrake = true; run(sim, 6); pad.handbrake = false; pad.throttle = 1; run(sim, 0.6);   // slow enough to land before the north edge wall
+  const x0 = c.x, z0 = c.z, v0 = Math.hypot(c.vx, c.vz), hurt = c.damage; sim.events.length = 0;
+  pad.throttle = 0; drop(); drop();
+  check('one bomb per 1.5 s', P.bombs === 3 && sim.bombs.filter(b => b.heli).length === 1, `bombs ${P.bombs}, in the air ${sim.bombs.length}`);
+  const mirror = await createSim(RAPIER, { solo: false }); mirror.join('a', 'a', P.slot);
+  mirror.apply(sim.snapshot(true).buffer); mirror.blend(1, 0);
+  check('mirror: the bomb and the count', mirror.bombs.length === 1 && mirror.bombs[0].heli && mirror.players[0].bombs === 3);
+  let boom = null; run(sim, 8, () => !(boom = sim.events.find(e => e.type === 'boom')));
+  const ahead = boom && Math.hypot(boom.x - x0, boom.z - z0);
+  check('falls ahead and blows up on the ground', boom && ahead > v0 * 1.2 && boom.y < 1 && boom.size === 9, boom ? `${f1(ahead)} m ahead at ${f1(v0)} m/s, ${f1(c.alt)} m up` : 'no boom');
+  check('the heli is not hurt by its own bomb', c.damage - hurt < 0.1, `damage ${hurt} -> ${c.damage}`);
+  const left = P.bombs; drop();
+  check('another after the cooldown', P.bombs === left - 1, `bombs ${left} -> ${P.bombs}`);
+  run(sim, 11);
+  check('refills like grenades', P.bombs === 4, `bombs ${P.bombs}`);
+}
 process.exit(failed ? 1 : 0);

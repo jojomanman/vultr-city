@@ -7,7 +7,7 @@
    detour round whatever stands in the first leg (a tree, a lamp post, a parked car); it is shown as numbered waypoints,
    never pressed for the AI: the controller still works the five bars itself. Every solid thing the physics has is one
    list (`solids`), so the map, the eight rays and the detour can never disagree about where a wall is. */
-import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
+import { NODES, EDGES, PLACES, ROAD_HW, groundH } from './sim.js';
 
 const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5, LOOK_S = 1.5, CAR_VIEW_R = 30, DETOUR_M = 30;
 /* For the controller's cues (same rates as driver.py's LOOK_RAD_S, WALK, RUN, CAR_BRAKE): the aim turns at up to 3.5 rad/s,
@@ -271,6 +271,8 @@ export function createEgo(sim) {
     if (B.c) {
       const stop = v * LAG_S + v * v / (2 * CAR_BRAKE), near = Math.min(rays[0], rays[1], rays[7]);
       if (v > 1 && near < stop + 1) out.push(`brake now: stopping takes ${metres(stop)} m, ${metres(near)} m free ahead`);
+      const alt = B.c.kind === 'heli' && B.c.y - B.c.T.hy - groundH(B.c.x, B.c.z);
+      if (alt > 2) out.push(`bombs ${B.P.bombs}: b drops one, it lands ${metres(v * Math.sqrt(2 * alt / 9.81))} m ahead`);   // the same fall as gfx.js's ring
       return out;
     }
     const d = r && hyp(r.r, r.f), b = r ? Math.abs(bearing(r)) : 0, u = Math.max(v, WALK), pass = u * LAG_S + u / LOOK_RAD_S;   // metres covered before facing it
