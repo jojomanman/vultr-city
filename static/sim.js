@@ -1017,6 +1017,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     return true;
   };
   sim.say = say;
+  sim.resolve = resolve; sim.clearLine = clearLine;   // ego.js: route and target for the AI's map and state line
   for (const c of sim.cars) readCar(c);
   return sim;
 }

@@ -26,7 +26,7 @@ VERDICTS = ("doing", "done", "failed")
 WORLD = """You are the villain of an open-world crime sandbox video game: a neon coast city at dusk. Nobody gives you missions. You are a cartoon game crook with your own motive, and you say which one drives you right now, for example: get rich fast, rob whoever carries the most cash, take revenge on whoever just hit you, rule the block, own the best car in town, cause the biggest chain explosion, outrun everyone, or just see the city. Change motive when the game gives you a reason. What you do about it is yours to plan: explore, steal a car, drive, fight, rob, flee, blow something up, or stand and watch. Nothing is required of you.
 What pays: knocking someone out gets the cash they carry ("cash" under people); stolen cars sell at the chop_shop (stop the car there; valuable, undamaged cars pay most). At 0 health you lose cash and wake up at the hotel. You have fists and kicks up close, a pistol and a rifle for distance, and grenades. Things explode: a grenade, a red fuel barrel that is shot, rammed or caught in a blast, and any car damaged to 100 (it burns 4 s, then blows up, so get out and away). A blast within 8 m throws you too.
 You play on a gamepad, like a human, and you plan on three levels. A separate controller model reads your plan and works the sticks, pedals and buttons itself. Write what to achieve, never how to move: no compass directions and no walk, run, drive, turn or aim instructions. The controller is slow and heads straight for the target it is given, so start with what is near and in the open: people with \"clear\": true and the closest cars beat a richer target far away.
-Image: left is your chase camera; right is a north-up map centred on you (pink arrow = you, grey = streets, dark blocks = buildings, coloured rectangles = cars with ids, yellow dots = people, red dots = people attacking you, cyan squares = places).
+Image: a heading-up map around you at a fixed scale (pink arrow = you, up = where you face; rings at 10, 25 and 50 m; dark blocks = buildings, grey = streets, rectangles = cars at true size, yellow dots = people, red dots = people attacking you, small red dots = fuel barrels, cyan squares = places; the fading pink line is where you went in the last 10 s; the green ring is the current target with the dashed route to it and numbered waypoints). Some calls add your chase camera under the map.
 State: "facing" is your compass heading; "open" is how many metres are free to the N, E, S and W of you; "cars", "people", "places" and "barrels" list ids with dist (m) and compass dir; people have "clear": true when nothing stands between you; "events" are the latest things that happened."""
 
 PLAN_SYSTEM = WORLD + """
@@ -39,15 +39,16 @@ DECIDE_SYSTEM = WORLD + """
 You are at level 3: about every 2 s you say what you are trying to get done right now and which thing it is about.
 Reply with ONLY one JSON object, no prose:
 {"intent": "the outcome wanted now, max 10 words", "target": the id from cars, people, places or barrels it is about, or null, "verdict": "doing" | "done" | "failed", "why": "max 10 words"}
+Stay with the active step until it is done. The text under "Now, in your own frame" has positions as x metres right and y metres ahead of you, the route, whether the target is getting nearer and a flag: LOOP means you went back and forth, STUCK means no progress; then name another target for the step or another approach, and call it failed only when that is impossible too.
 verdict is about the active step: "doing" while it is under way, "done" when it is complete, "failed" when it cannot work (blocked, stuck, target gone, knocked out). The controller is told the target's distance and bearing, nothing else about it; a target with a larger dist than your weapon "reach" cannot be hit."""
 
 CONTROL_SYSTEM = {False: """You hold the gamepad of a game character on foot. For each state line answer exactly six characters: five digits for the analog controls MOVE STRAFE TURN PITCH POWER, then the action letter. Nothing else.
 MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
 Letters: n none, f fire, p punch, k kick, e enter car, g grenade, s swap weapon, j jump.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. Last comes what the plan wants and whether it can be done now.""",
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. Last comes what the plan wants and whether it can be done now.""",
                   True: """You hold the gamepad of a car. For each state line answer exactly six characters: five digits for the analog controls THROTTLE BRAKE STEER HANDBRAKE POWER, then the action letter. Nothing else.
 THROTTLE 1-9: 5 coast, 9 full, 1 full reverse. BRAKE 0-9. STEER 1-9: 5 straight, above 5 right, about one step per 12 degrees of the route. HANDBRAKE 0-9. POWER 0-9: 9 with an action, else 0. Letters: n none, x get out.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. Last comes what the plan wants and whether it can be done now."""}
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. Last comes what the plan wants and whether it can be done now."""}
 # Worked examples (test/jev_bench.py shots), sent as earlier turns of the chat: a 4B decision model copies a pattern far better than it follows prose.
 SHOTS = {False: [x.split(" > ") for x in """foot, pistol in hand | free 5 6 8 | v 0.0 | turning left 30 | ok | route behind left 166 deg, 1 m, not closing | shoot: clear shot, target behind left 166 deg, el -3 > 55140n
 foot, fists in hand | free 21 10 8 | v 0.0 | turning no | ok | route slightly left 3 deg, 1 m, not closing | get in: door in reach > 55559e
@@ -143,9 +144,10 @@ def plan(model, frame_b64, state, why, failed, effort="none", timeout=10):
     return parse_plan(text), ttft, total
 
 
-def decide(model, frame_b64, state, goal, steps, active, effort="none", timeout=8):
-    """L3: the intent in words for the controller, the target it is about and a verdict on the active step."""
-    note = f"\nGoal: {goal}\nSteps: {json.dumps(steps)}\nActive step: {active}"
+def decide(model, frame_b64, state, goal, steps, active, ego="", effort="none", timeout=8):
+    """L3: the intent in words for the controller, the target it is about and a verdict on the active step.
+    `ego` is the browser's text table (static/ego.js): own frame positions, route, progress and the STUCK/LOOP flag."""
+    note = f"\nGoal: {goal}\nSteps: {json.dumps(steps)}\nActive step: {active}" + (f"\nNow, in your own frame:\n{ego}" if ego else "")
     text, ttft, total = _chat(model, DECIDE_SYSTEM, frame_b64, _state(state) + note, effort, 160, timeout)
     return parse_decide(text), ttft, total
 

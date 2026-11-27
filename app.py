@@ -38,6 +38,8 @@ MODELS = {"deepseek-v4.1-flash-1017": "none", "qwen3.8-flash-next": "none", "mim
           "glm-5.3-flash": "low", "minimax-m3.1-flash": "low"}
 DEFAULT = FLASH = next(iter(MODELS))
 PER_SESSION_HZ, PER_IP_HZ, CONTROL_HZ = 2, 4, 6
+FLASH_LANES = 4   # 6 calls/s at ~0.6 s each (test/pipeline_bench.py: 8 in flight at 100 ms gave 9/s, no 429)
+MAX_LINE, MAX_EGO = 400, 3000   # the controller's state line, the decider's text table   # the controller's state line
 JEV_LANES = 3   # the test llama-server runs 3 slots (-np 3): three control calls in flight, staggered, triple the input rate
 SESSION_AI_S = 15 * 60
 DAILY_CAP = int(os.environ.get("CITY_DAILY_CAP", "8000"))
@@ -176,7 +178,7 @@ async def decide(request: Request):
     model = body.get("model") if body.get("model") in MODELS else DEFAULT
     s = await _admit(request, sid, "stamps", PER_SESSION_HZ)
     steps = [str(x)[:60] for x in body["steps"]][:5] if isinstance(body["steps"], list) else []
-    d, ttft, total, m = await _vultr(model, driver.decide, frame, state, _text(body, "goal", 120), steps, _text(body, "active", 60))
+    d, ttft, total, m = await _vultr(model, driver.decide, frame, state, _text(body, "goal", 120), steps, _text(body, "active", 60), _text(body, "ego", MAX_EGO))
     s["calls"] += 1
     _log(sid, m, state, "decide", intent=d["intent"], target=d["target"], verdict=d["verdict"], why=d["why"], ttft=ttft, total=total)
     return {"intent": d, "ttft_ms": ttft, "total_ms": total, "model": m}
@@ -184,24 +186,28 @@ async def decide(request: Request):
 
 @app.post("/api/control")
 async def control(request: Request):
-    """The raw inputs for the next moment: Jev when CITY_JEV_URL answers, else the flash model; `by` is the HUD label,
-    `lanes` how many of these calls the browser may keep in flight (Jev's llama-server slots; one for a paid model)."""
+    """The five bars and the action for the next moment, from one state line (no image: six tokens out, ~0.6 s on flash).
+    Jev when CITY_JEV_URL answers, else the flash model; `by` is the HUD label, `lanes` how many of these calls the browser
+    keeps in flight (Jev's llama-server slots; for flash enough to fill the 6/s budget at its latency, test/pipeline_bench.py)."""
     body = await _json(request)
-    sid, frame, state = _read(body, ("frame_no",))
-    if "driving" not in state:
+    try:
+        sid, line, driving, n = str(body["session"])[:40], body["line"], body["driving"], int(body["frame_no"])
+        if not isinstance(line, str) or not 0 < len(line) <= MAX_LINE or not isinstance(driving, bool):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
         raise HTTPException(400, "bad request")
     await _admit(request, sid, "control", CONTROL_HZ, per_ip=False)
-    plan, t0, by = {k: _text(body, k, 120) for k in ("goal", "step", "intent")}, time.monotonic(), None
+    t0, by = time.monotonic(), None
     if driver.JEV_URL:
         try:
-            inputs = await asyncio.to_thread(driver.jev, frame, state, plan)
-            by = "Jev on PC (test)"
+            inputs = await asyncio.to_thread(driver.jev, line, driving)
+            by = "Jev"
         except Exception as e:
             print(f"control: jev failed: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
     if by is None:
-        inputs, _, _, m = await _vultr(FLASH, driver.flash, frame, state, plan)
-        by = f"{m} (Jev offline)"
-    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by.startswith("Jev") else 1, "ms": round((time.monotonic() - t0) * 1000), "frame": body["frame_no"]}
+        inputs, _, _, m = await _vultr(FLASH, driver.flash, line, driving)
+        by = m
+    return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by == "Jev" else FLASH_LANES, "ms": round((time.monotonic() - t0) * 1000), "frame": n}
 
 
 def _tell(msg):
