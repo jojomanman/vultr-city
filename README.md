@@ -18,7 +18,7 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
   all CC0, sources and the retarget in `ASSETS.md`), the renderer and effects.
 - `static/toys.js`, `toysview.js`: the toys (Jonas 27 Nov 18:31 "Lots of toys"): weapon stands (shotgun, SMG, rocket
   launcher, sticky bombs; respawn 25 s), rockets, sticky bombs (G throws, H sets off, they ride on the car they hit),
-  six steel stunt ramps (score + slow motion on this page only), four launch pads (people fly as ragdolls, cars hop 13 m/s),
+  six steel stunt ramps (score + slow motion on this page only), four launch pads (people fly as ragdolls, cars hop 13 m/s; traffic drives over them, two sit in its lanes),
   the orange rocket car by the spawn (L boost, J spring hop). Weapon wheel: hold Tab + mouse, or 1-8. Sim side in node, view in three.
 - `static/main.js`, `index.html`: loop, keyboard, HUD, the plan graph and the three AI loops (plan, decide, control).
 - `static/ego.js`: what the AI reads: the heading-up map, the decider's text table, the controller's state line, STUCK/LOOP.
@@ -27,7 +27,7 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
   (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`); app.py runs it as a child and serves `/ws`.
 - `static/specials.js` + `specialsview.js`: cyclists and dog walkers (sim side, on the wire; and their bikes, dogs and leashes drawn from primitives).
 
-World 2 (round 6, 27 Nov): the city is compact: the layout is authored on the round-4 grid and `sq()` in sim.js squeezes it onto roads 124 x 76 m apart (was 168 x 96); anything within a sidewalk of a road keeps its distance to it, so put new hand-placed spots through `sq`/`sqx`/`sqz` too. `static/sound.js` = positional Web Audio from sim events (shot, boom, impact, honk, bail, siren) plus footsteps, engine and tyre squeal; volume slider + mute button, M key. Traffic honks when blocked, steers round people, and every 30-50 s a driver near a player looks away for 3 s and rear-ends. The ambulance (white SUV by the hotel, `c.medic`) answers anyone knocked out cold, siren + roof lights on the way (`siren` event), treats them 5 s, drives back. Stills: `test/scenes/compact.js`, `react.js`.
+World 2 (round 6, 27 Nov): the city is compact: the layout is authored on the round-4 grid and `sq()` in sim.js squeezes it onto roads 124 x 76 m apart (was 168 x 96); anything within a sidewalk of a road keeps its distance to it, so put new hand-placed spots through `sq`/`sqx`/`sqz` too. `static/sound.js` = positional Web Audio from sim events (shot, boom, impact, honk, bail, siren) plus footsteps, engine and tyre squeal; volume slider + mute button, M key. Music (round 10): two hidden SoundCloud players (official Widget API, nothing downloaded or re-hosted; the CSP allows only `https://w.soundcloud.com`), loaded on the first key or click: Plastic Boy, Twixt at 70 normally, crossfade to Li Kwan, Point Zero at 100 while this player has 3+ stars or is seen by the police (held 5 s after); both loop; the volume slider scales them, Sound off and the Music button silence them. Headless shell has no codecs for it: check playback in full Chrome. Traffic honks when blocked, steers round people, and every 30-50 s a driver near a player looks away for 3 s and rear-ends. The ambulance (white SUV by the hotel, `c.medic`) answers anyone knocked out cold, siren + roof lights on the way (`siren` event), treats them 5 s, drives back. Stills: `test/scenes/compact.js`, `react.js`.
 
 Special people (round 6 world3, 27 Nov; Jonas 18:32 "Make some NPCs be more special. Like on bikes or with procedural dogs or really angry or fat"):
 - 4 cyclists ride the curb side of the roads (pure pursuit 5 m ahead, 18-23 km/h, a new road at each junction), ride round
@@ -45,7 +45,8 @@ Special people (round 6 world3, 27 Nov; Jonas 18:32 "Make some NPCs be more spec
   seat), slower longer walk steps and a side-to-side roll; the old width stretch is gone. Sim pace was already slower.
 - Wire: after the bombs, a count + 7-byte record per changed bike (x, z, heading, lean, speed, down) and dog (x, z,
   heading, speed, act + leash + barking); 60 bytes for all of them in a full snapshot. New events: bell, bikefall, bark.
-- Not done: dogs and bikes have no collider (cars pass through a dog), no park-path cycling, bark and bell in sound.js not listened to (headless only),
+- Round 10: no car drives through a dog or a lying bike: `pushed()` in specials.js keeps each out of every car's footprint (positions only, no body the wheels would bump over; not into a wall, not by a car in the air), and a dog bumped by a moving car yelps and bolts sideways.
+- Not done: no park-path cycling, bark and bell in sound.js not listened to (headless only),
   dogs are primitives (they read as a stylised dog up close). Scene `test/scenes/specials.js`, shots/w3-*.jpg.
 
 Multiplayer (round 6, 27 Nov): opening the page is joining the one shared city, no login. `?solo=1` (or no socket
@@ -212,7 +213,7 @@ Obstacles and changing its mind (branch p-ai3; Jonas 19:16 "walk throuhg a build
 - `python3 test/wall_probe.py [n]` asks flash where the nearest solid is, from the controller's own line, and scores the
   answer against the rays. 27 Nov: unnamed rays 7/10 exact, named 10/10. Browser scene `test/scenes/pai3.js` (`AI3=walk|drive|free`).
 - Scenes: `test/scenes/ai.js` (does the model move the character, 30 s), `test/scenes/share.js` (player over model,
-  grenade refill), `test/scenes/mp.js` (two tabs), `test/scenes/lag.js` (input-to-motion latency of your own character).
+  grenade refill), `test/scenes/mp.js` (two tabs), `test/scenes/polish.js` (a first visit in two tabs: fountain, feed card, music decks, 3 min of scripted play), `test/scenes/lag.js` (input-to-motion latency of your own character).
 
 The map (round 4): a park (west) and a plaza with a fountain (east) instead of two building blocks, alleys and lots in
 the long strips. Things that break: shopfront and bus-stop glass, crates (drop cash, a grenade or a medkit), fence
