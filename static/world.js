@@ -94,15 +94,28 @@ function groundMaterial(U, park) {
 function facadeMaterial() {
   const m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 });
   m.onBeforeCompile = s => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSeed; varying vec3 vFace; varying vec2 vDim; varying float vSeed;')
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aSeed; varying vec3 vFace, vWp, vNw; varying vec2 vDim; varying float vSeed;')
       .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
+      vWp = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz; vNw = normal;   // buildings are never rotated
       vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz)), op = position * sc;
       bool xf = abs(normal.x) > 0.5;
       vFace = abs(normal.y) > 0.5 ? vec3(op.xz, 2.0) : vec3(xf ? op.z + sc.z * 0.5 : op.x + sc.x * 0.5, op.y, 0.0);
       vDim = vec2(xf ? sc.z : sc.x, sc.y); vSeed = aSeed + (xf ? 3.0 : 0.0) + normal.x + normal.z * 2.0 + 2.5;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vFace; varying vec2 vDim; varying float vSeed; float gGlass; vec3 gEmis;${NOISE}
-      float band(float x, float a, float b, float w){ return smoothstep(a - w, a + w, x) * (1. - smoothstep(b - w, b + w, x)); }`)
+      varying vec3 vFace, vWp, vNw; varying vec2 vDim; varying float vSeed; float gGlass; vec3 gEmis;${NOISE}
+      float band(float x, float a, float b, float w){ return smoothstep(a - w, a + w, x) * (1. - smoothstep(b - w, b + w, x)); }
+      // Interior mapping: the view ray continues into a box room behind the glass (cell w x h, depth in metres), so a window
+      // shows a lit ceiling, side walls and a back wall with shelves that shift with the camera instead of a flat glowing card.
+      float room(vec2 f, vec2 cell, float depth, float seed, float shelves){
+        vec3 V = normalize(vWp - cameraPosition), N = normalize(vNw), T = abs(N.x) > 0.5 ? vec3(0., 0., 1.) : vec3(1., 0., 0.);
+        vec3 d = vec3(dot(V, T) / cell.x, V.y / cell.y, max(dot(V, -N), 0.05) / depth), o = vec3(f, 0.);
+        vec3 t3 = (step(0., d) - o) / d; float t = min(min(t3.x, t3.y), t3.z); vec3 h = o + d * t;
+        float k = t == t3.z ? 0.55 + 0.2 * vn(h.xy * vec2(3., 1.) + seed) : t == t3.y ? (d.y > 0. ? 0.9 : 0.18 + 0.1 * vn(h.xz * 4.)) : 0.32;
+        k *= 1. - shelves * 0.5 * step(fract(h.y * 3.2), 0.12) * step(0.3, h.y);
+        // furniture or a person against the back wall: a dark block on the lower half of some rooms
+        k *= 1. - 0.75 * step(0.55, h21(vec2(floor(h.x * 3.), seed))) * step(h.y, 0.42) * step(0.6, h.z);
+        return k * (1.15 - 0.5 * h.z) * (0.75 + 0.45 * exp(-pow(h.x - 0.5, 2.) * 8.));
+      }`)
       .replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
       gGlass = 0.; gEmis = vec3(0.);
       if (vFace.z > 1.5) diffuseColor.rgb = vec3(0.05, 0.05, 0.055) * (0.7 + 0.6 * vn(vFace.xy * 2.));
@@ -118,9 +131,8 @@ function facadeMaterial() {
         vec3 wall = diffuseColor.rgb * (0.8 + 0.3 * vn(vFace.xy * vec2(0.4, 1.3) + seed));
         if (shop) {
           gGlass = band(f.x, 0.04, 0.96, wu) * band(f.y, 0.1, 0.72, wv) * band(fract(f.x * 4.), 0.025, 0.975, wu * 4.);
-          // an interior instead of a white card: bright ceiling, dim floor, soft shapes of shelves and people
-          float inside = (0.2 + 0.8 * smoothstep(0.1, 0.72, f.y)) * (0.45 + 0.8 * vn(vec2(u * 0.9 + seed, v * 1.7)));
-          gEmis = mix(vec3(1.0, 0.72, 0.42), vec3(0.55, 0.82, 1.0), step(0.75, tone)) * step(0.3, r) * inside * 0.8;
+          float inside = room(f, vec2(bw, 4.2), 6., seed + id.x, 1.);
+          gEmis = mix(vec3(1.0, 0.72, 0.42), vec3(0.55, 0.82, 1.0), step(0.75, tone)) * step(0.3, r) * inside * 0.6;
           wall = mix(wall * 0.35, wall * 0.75, step(0.78, f.y));
         } else if (v < vDim.y - 1.1) {
           vec2 lo = style > 1.5 ? vec2(0.04, 0.08) : vec2(style < 1. ? 0.2 : 0.1, 0.24), hi = style > 1.5 ? vec2(0.96, 0.9) : vec2(style < 1. ? 0.8 : 0.9, 0.8), g = (f - lo) / (hi - lo);
@@ -129,7 +141,7 @@ function facadeMaterial() {
           // the box is flat, so depth is drawn: the head and one jamb of every opening lie in shadow, a sill catches light
           float recess = 1. - 0.65 * max(smoothstep(0.86, 1.0, g.y), smoothstep(0.1, 0.0, g.x));
           float blind = mix(1.0, 0.45, smoothstep(0.5, 0.56, g.y) * step(0.45, tone));
-          gEmis = mix(vec3(1.0, 0.66, 0.36), vec3(0.7, 0.85, 1.0), step(0.82, tone)) * step(0.7, r) * (0.2 + 0.8 * h21(id * 2.1 + seed)) * blind * recess * (0.7 + 0.3 * g.y);
+          gEmis = mix(vec3(1.0, 0.66, 0.36), vec3(0.7, 0.85, 1.0), step(0.82, tone)) * step(0.7, r) * (0.2 + 0.8 * h21(id * 2.1 + seed)) * blind * recess * room(f, vec2(bw, 3.3), 4., seed + id.x * 3. + id.y, 0.);
           wall *= 1. + 0.5 * band(f.y, lo.y - 0.06, lo.y, wv) * band(f.x, lo.x - 0.03, hi.x + 0.03, wu);
           wall *= 1. - 0.4 * band(f.y, 0.955, 1.0, wv);
         } else wall *= 0.7;
