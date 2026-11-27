@@ -4,11 +4,13 @@ All CC0 (public domain). Nothing here needs attribution; credit is given anyway.
 
 | File | Source | Licence |
 |---|---|---|
-| `static/models/Rogue.glb`, `Barbarian.glb` | KayKit Adventurers Character Pack 1.0 by Kay Lousberg, https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 (`addons/kaykit_character_pack_adventures/Characters/gltf/`) | CC0, `LICENSE.txt` in that repo |
-| `static/models/Mannequin_Medium.glb` | KayKit Character Animations 1.1 by Kay Lousberg (the pack's mannequin), taken from the mirror https://github.com/NoLimitNexus/game-models (`tools/reference/Mannequin_Medium.glb`); that repo's `licenses/kaykit-character-animations.txt` states CC0 for the pack | CC0 |
+| `static/models/people/male.*`, `female.*`, `Hair_*.gltf/.bin`, `skin_*.jpg`, `hair*.jpg`, `eye.jpg` | Universal Base Characters [Standard] by Quaternius, https://quaternius.itch.io/universal-base-characters (`Base Characters/Godot - UE/Superhero_Male_FullBody`, `Superhero_Female_FullBody`, `Hairstyles/`; textures converted from PNG to JPEG) | CC0, `License_Standard.txt` in the zip |
+| `static/models/people/anims.glb` | Universal Animation Library [Standard] by Quaternius, https://opengameart.org/sites/default/files/universal_animation_librarystandard.zip (the mannequin glb, used for its 46 clips only) | CC0, `License.txt` in the zip |
 
-The Rogue and Barbarian files carry their own 76 clips (Rig_Medium skeleton); the mannequin has none and plays the Rogue's.
-Weapon meshes baked into the characters (knife, crossbow, axe) are hidden at runtime.
+The two packs share one rig under different bone names (`DEF-upper_arm.L` = `upperarm_l`); `actors.js` renames the clip
+tracks at load. The free pack has only the two athletic bodies in underwear and no outfits: clothes are painted over the
+skin in the shader by bone region, guns are boxes. The library has no kick and no get-up clip (a cross punch and the
+fall played backwards stand in).
 
 Vendored code (MIT, same three.js release r170 as `three.module.min.js`):
 `static/vendor/addons/GLTFLoader.js` (its BufferGeometryUtils import repointed to the sibling file) and `SkeletonUtils.js`,
