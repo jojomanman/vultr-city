@@ -371,12 +371,12 @@ function hud() {
   $('tally').innerHTML = net.sim ? kit : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · ${kit}`;
   $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
-    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
+    : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> of this page's ${c.rate}/s share (${c.pages} playing${c.by === 'Jev' ? ', now on the Jev CPU model' : ''}) · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
   ego.draw(mini, 0, 0, 180, 180, 1.6, false);
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
-  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s from ${c.by === 'Jev' ? 'Jev on a Vultr CPU' : c.by.replace(/-\d{4}$/, '')} · this page's share ${c.rate}/s of ${c.pages} playing` : '';
+  if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s` : '';
   const w = P.wanted, stars = w?.stars || 0;
   $('stars').className = w?.seen ? 'seen' : '';
   $('stars').innerHTML = stars ? `<b>${'★'.repeat(stars)}</b>${'★'.repeat(5 - stars)}<small>${w.seen ? 'seen' : `lose them ${Math.ceil(w.cool)} s`}</small>` : '';

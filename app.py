@@ -3,8 +3,8 @@ itself is the node child server/world.mjs; `?solo=1` runs a private city in the 
 
 Three calls from a browser in "the model plays" mode, each with the frame it just rendered plus the game state:
 `api/plan` (L1 goal + L2 steps, a Vultr vision model, rare), `api/decide` (L3 intent + verdict, same model, about every
-2 s) and `api/control` (the pad: a Jev decision model on CITY_JEV_URL replies with raw inputs, else the fastest Vultr model
-with the same prompt; back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
+2 s) and `api/control` (the pad: the fastest Vultr model replies with raw inputs, VULTR_CTL_HZ calls a second shared by the
+pages where the model plays; beyond a page's share the Jev decision model on CITY_JEV_URL, same prompt; back to back). Every plan and intent is kept in SQLite (runs/city.db, 7 days) so the model's
 behaviour can be studied afterwards.
 The page is public while the key is not, so spend is bounded here: 2 plan/decide calls/s per session, 4/s per IP,
 6 control calls/s per session, 15 minutes of AI per session and a daily cap that counts Vultr calls only (Jev is ours);
@@ -41,7 +41,7 @@ DEFAULT = FLASH = next(iter(MODELS))
 PER_SESSION_HZ, PER_IP_HZ, CONTROL_HZ = 2, 4, 6
 FLASH_LANES = 4   # 6 calls/s at ~0.6 s each (test/pipeline_bench.py: 8 in flight at 100 ms gave 9/s, no 429)
 MAX_LINE, MAX_EGO = 400, 3000   # the controller's state line, the decider's text table   # the controller's state line
-JEV_LANES, JEV_HZ = 4, 2   # the Jev CPU server (CITY_JEV_URL, llama-server on a Vultr CPU box) runs 4 slots and answers about 2 a second in all
+JEV_LANES, JEV_HZ = 2, 1.4   # the Jev CPU server (CITY_JEV_URL, llama-server on a Vultr CPU box): measured 0.4-0.8 s alone, 2.7 s with all 4 slots busy, about 1.4 answers a second either way
 VULTR_CTL_HZ = 8   # controller calls a second to Vultr Serverless over ALL pages together: the key carries about 10/s and plans and decisions need the rest (George 27 Nov)
 jev = {"ready": False, "busy": 0, "down": 0.0}   # ready: every slot has the rules in its cache; busy: calls in flight; down: no calls before this time
 SESSION_AI_S = 15 * 60
