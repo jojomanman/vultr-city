@@ -51,17 +51,17 @@
   body.touch #pads { display: grid; position: fixed; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); grid-template-columns: repeat(3, 60px); gap: 10px; }
   #pads button { height: 60px; padding: 0; border-radius: 50%; font-size: 11px; font-weight: 700; background: var(--glass); }
   #pads button[data-b=shoot] { background: var(--pink); border-color: var(--pink); } #pads button:active { background: var(--cyan); color: #07080c; }
-  body.touch #keys { display: none !important; }
   body.touch #bar { left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom)); }
   @media (max-width: 900px), (max-height: 500px) {
     #stats { left: 8px; top: 8px; min-width: 0; padding: 6px 10px; } #cash { font-size: 18px; } #speed { font-size: 14px; } #hp { margin: 3px 0 4px; } #tally { font-size: 11px; }
     #ai { right: 8px; top: 8px; width: auto; max-width: 52%; padding: 6px 10px; } #ai > :not(h1) { display: none; } #ai h1 { margin: 0; font-size: 12px; }
-    body.touch #bar { left: 8px; top: auto; transform: none; bottom: auto; top: 96px; padding: 4px 6px; } #bar #model, #fps { display: none; } #bar button, #bar select { padding: 5px 8px; font-size: 11px; }
+    #keys { display: none !important; } body.touch #bar { left: 8px; top: 96px; transform: none; bottom: auto; padding: 4px 6px; } #bar #model, #fps { display: none; } #bar button, #bar select { padding: 5px 8px; font-size: 11px; }
   }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="stick"></div><div id="knob"><i></i></div>
 <div id="load">Loading Vultr City</div>
 
 <div class="card" id="stats">
@@ -90,7 +90,6 @@
 </div>
 <div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · <b>G</b> grenade · drag to aim · sell stolen cars at the Chop shop</div>
 
-<div id="stick"></div><div id="knob"><i></i></div>
 <div id="pads"><button data-b="swap">Swap</button><button data-b="throw">Nade</button><button data-b="enter">Car</button><button data-b="kick">Kick</button><button data-b="jump">Jump</button><button data-b="punch">Punch</button><span></span><span></span><button data-b="shoot">Shoot</button></div>
 
 <script type="module" src="main.js"></script>
