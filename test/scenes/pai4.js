@@ -13,19 +13,22 @@ module.exports = async (page, { wait, log }) => {
   const want = r => r.line ? r.line.split(' | ').pop() : '';
   if (await page.evaluate(() => window.CITY.sim.mode !== 'ai')) await page.click('#mode');   // ?solo=1 may already start with the model on
   if (mode === 'drive') {
+    await wait(3);   // let the first plan land, then replace it
     await page.evaluate(() => { const { AI } = window.CITY, steps = ['steal car1', 'drive car1 to the noodle_bar'];
-      AI.plan = { goal: 'test', motive: 'test', steps }; AI.stat = steps.map(() => 'todo'); AI.active = 0; AI.lastPlan = 1e15;
+      AI.plan = { goal: 'test', motive: 'test', steps }; AI.stat = steps.map(() => 'todo'); AI.active = 0; AI.lastPlan = AI.lastDecide = 1e15; AI.stepAt = performance.now();
       AI.intent = { intent: steps[0], target: 'car1', verdict: 'doing', why: 'test' }; });
   }
   const t0 = await read();
-  let prev = t0, last = t0, steps = [], hits = 0, metres = 0, reached = null, stepAt = t0.t, start = { x: t0.x, z: t0.z };
+  let driving = false, prev = t0, last = t0, steps = [], hits = 0, metres = 0, reached = null, stepAt = t0.t, start = { x: t0.x, z: t0.z };
   for (let s = 0; s < 180; s++) {
     await wait(0.5);
     const r = await read();
     if (mode === 'drive') {
       if (r.state === 'driving' && prev.state === 'driving') metres += Math.hypot(r.x - prev.x, r.z - prev.z);
       if (r.damage !== null && prev.damage !== null && r.car === prev.car && r.damage > prev.damage + 0.005) { hits++; log({ crash: r.damage.toFixed(2), line: r.line }); }
-      if (r.state === 'driving' && r.active === 0) await page.evaluate(() => { const { AI } = window.CITY; AI.stat[0] = 'done'; AI.active = 1; AI.done++; AI.intent = { intent: 'drive car1 to the noodle_bar', target: 'noodle_bar', verdict: 'doing', why: 'test' }; });
+      if (r.state === 'driving' && !driving) { driving = true; log({ drive_from: [Math.round(r.x), Math.round(r.z)] });   // the game may already have ticked the steal off
+        await page.evaluate(() => { const { AI } = window.CITY; if (AI.active === 0) { AI.stat[0] = 'done'; AI.active = 1; AI.done++; }
+          AI.lastDecide = 1e15; AI.intent = { intent: 'drive car1 to the noodle_bar', target: 'noodle_bar', verdict: 'doing', why: 'test' }; }); }
       if (reached === null && r.state === 'driving' && r.kind === 'place' && Math.hypot(r.gx - r.x, r.gz - r.z) < 8) reached = r.t - t0.t;
     }
     if (r.done !== prev.done || r.lost !== prev.lost) {   // a step ended: what it was and the state round it
