@@ -271,7 +271,9 @@ function hud() {
 
 // ---- loop ----
 let last = performance.now(), acc = 0, frames = 0, fpsAt = last, slow = 0, autoQ = !params.get('q'), hudAt = 0;
-if (params.get('q')) { gfx.setQuality(params.get('q')); $('quality').value = params.get('q'); }
+// Phones start low enough to hold their frame rate from the first second; the fps check below steps down from there.
+const startQ = params.get('q') || (matchMedia('(pointer: coarse)').matches ? ((navigator.deviceMemory || 4) <= 4 ? 'low' : 'medium') : 'high');
+if (startQ !== gfx.quality) { gfx.setQuality(startQ); $('quality').value = startQ; }
 if (params.get('human')) $('mode').click();
 if (matchMedia('(pointer: coarse)').matches) touchOn();
 $('load').remove();

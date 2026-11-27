@@ -49,6 +49,12 @@ function groundMaterial(U, park) {
       float paint = 0.; vec3 pc = vec3(0.62);
       if (inH != inV) {
         float d = inH ? dH : dV, along = inH ? dV : dH;
+        // wear: oil down the middle of each lane, sealed cracks in tar, a manhole cover every 23 m
+        col *= 1. - 0.35 * (1. - smoothstep(0., 0.7, min(abs(d - 2.1), abs(d - 5.75)))) * smoothstep(0.35, 0.65, fbm(P * 1.3));
+        float fc = fbm(P * 0.45) - 0.5;
+        col *= 1. - 0.4 * (1. - smoothstep(0., fwidth(fc) * 1.5 + 0.003, abs(fc))) * smoothstep(0.5, 0.7, vn(P * 0.21));
+        float mh = length(vec2(d - 2.1, mod(along, 23.) - 11.5));
+        if (mh < 0.42 && along > 12.6) col = mix(vec3(0.06, 0.055, 0.05) * (0.7 + 0.6 * step(0.5, fract((P.x + P.y) * 5.))), vec3(0.025), step(0.36, mh));
         if (along > 12.6) {
           if (abs(d - 0.16) < 0.06) { paint = 1.; pc = vec3(0.7, 0.46, 0.05); }
           else if (abs(d - 4.0) < 0.06 && fract(along / 5.) < 0.5) paint = 1.;
@@ -115,6 +121,7 @@ function facadeMaterial() {
         } else if (v < vDim.y - 1.1) {
           vec2 lo = style > 1.5 ? vec2(0.04, 0.08) : vec2(style < 1. ? 0.2 : 0.1, 0.24), hi = style > 1.5 ? vec2(0.96, 0.9) : vec2(style < 1. ? 0.8 : 0.9, 0.8), g = (f - lo) / (hi - lo);
           gGlass = band(f.x, lo.x, hi.x, wu) * band(f.y, lo.y, hi.y, wv);
+          gGlass *= 1. - max(band(g.x, 0.485, 0.515, wu / (hi.x - lo.x)) * step(style, 1.5), band(g.y, 0.69, 0.72, wv / (hi.y - lo.y)));   // mullion and transom
           // the box is flat, so depth is drawn: the head and one jamb of every opening lie in shadow, a sill catches light
           float recess = 1. - 0.65 * max(smoothstep(0.86, 1.0, g.y), smoothstep(0.1, 0.0, g.x));
           float blind = mix(1.0, 0.45, smoothstep(0.5, 0.56, g.y) * step(0.45, tone));
@@ -122,6 +129,9 @@ function facadeMaterial() {
           wall *= 1. + 0.5 * band(f.y, lo.y - 0.06, lo.y, wv) * band(f.x, lo.x - 0.03, hi.x + 0.03, wu);
           wall *= 1. - 0.4 * band(f.y, 0.955, 1.0, wv);
         } else wall *= 0.7;
+        // weathering: rain streaks run down from every sill, soot gathers at street level
+        wall *= 1. - 0.22 * smoothstep(0.5, 0.85, vn(vec2(u * 1.7 + seed, v * 0.12))) * smoothstep(0.3, 0.7, vn(vec2(u * 0.4, v * 0.6 + seed)));
+        wall *= mix(0.72, 1.0, smoothstep(0.0, 2.5, v));
         gEmis *= gGlass;
         diffuseColor.rgb = mix(wall, vec3(0.012, 0.016, 0.022), gGlass);
       }`)
@@ -162,6 +172,26 @@ function frondTexture() {
   return new THREE.CanvasTexture(c);
 }
 
+function leafTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), r = mulberry(17); x.fillStyle = '#fff';
+  for (let i = 0; i < 70; i++) { x.beginPath(); x.ellipse(10 + r() * 108, 10 + r() * 108, 3 + r() * 3, 8 + r() * 5, r() * 6.28, 0, 6.28); x.fill(); }
+  return new THREE.CanvasTexture(c);
+}
+/* A tree crown as a cloud of leaf cards rather than one solid blob. Each card's normal points away from the crown's centre,
+   so the light wraps the crown like a sphere while the cut-out edges stay ragged against the sky. */
+function canopyGeometry(rnd) {
+  const cards = [], C = new THREE.Vector3(0, 4.3, 0), n = new THREE.Vector3();
+  for (let i = 0; i < 70; i++) {
+    const a = rnd() * 6.28, y = rnd() * 2 - 1, r = Math.cbrt(rnd()) * Math.sqrt(1 - y * y);
+    const g = new THREE.PlaneGeometry(1.4, 1.4).rotateX(rnd() * 6.28).rotateY(rnd() * 6.28).translate(C.x + Math.cos(a) * r * 2.1, C.y + y * 1.6, C.z + Math.sin(a) * r * 2.1);
+    const p = g.attributes.position, nm = g.attributes.normal;
+    for (let k = 0; k < p.count; k++) { n.set(p.getX(k), p.getY(k), p.getZ(k)).sub(C).normalize(); nm.setXYZ(k, n.x, n.y, n.z); }
+    cards.push(g);
+  }
+  return mergeGeometries(cards);
+}
+
 export function buildWorld(scene, map, U) {
   const rnd = mulberry(4242), M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = (x, y, z) => new THREE.Vector3(x, y, z), Y = V(0, 1, 0);
   const inst = (geo, mat, items, { shadow = true, layer = 0 } = {}) => {   // items: [{p, ry, s, color}]
@@ -188,9 +218,27 @@ export function buildWorld(scene, map, U) {
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), tower = box.clone();
   tower.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(map.buildings.map(b => (b.seed % 1000) * 7)), 1));
   inst(tower, facadeMaterial(), map.buildings.map(b => ({ p: V(b.x, 0, b.z), s: V(b.w, b.h, b.d), color: WALLS[b.seed % WALLS.length] })));
-  const roofBits = [];
-  for (const b of map.buildings) for (let k = 0; k < 3; k++) roofBits.push({ p: V(b.x + (rnd() - 0.5) * b.w * 0.6, b.h, b.z + (rnd() - 0.5) * b.d * 0.6), s: V(1.5 + rnd() * 3, 0.8 + rnd() * 2.2, 1.5 + rnd() * 3) });
-  inst(box, new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.7, metalness: 0.3 }), roofBits);
+  // A box reads as a box until its outline breaks: a cornice and parapet on top, a ledge over the shops, and a roof
+  // that is used (stair house, AC units, a water tank on legs). Real geometry, so it catches the sun and casts shadows.
+  const stone = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.75 }), roofMetal = new THREE.MeshStandardMaterial({ color: 0x8a8d92, roughness: 0.45, metalness: 0.7 });
+  const trim = (b, k) => new THREE.Color(WALLS[b.seed % WALLS.length]).multiplyScalar(k).getHex();
+  inst(box, stone, map.buildings.flatMap(b => [
+    { p: V(b.x, b.h - 0.9, b.z), s: V(b.w + 0.5, 0.35, b.d + 0.5), color: trim(b, 0.75) },
+    ...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([nx, nz]) => ({ p: V(b.x + nx * (b.w / 2 - 0.05), b.h - 0.55, b.z + nz * (b.d / 2 - 0.05)),
+      s: V(nx ? 0.35 : b.w + 0.25, 1.55, nz ? 0.35 : b.d + 0.25), color: trim(b, 0.6) })),
+    { p: V(b.x, 4.2, b.z), s: V(b.w + 0.7, 0.22, b.d + 0.7), color: 0x2b2a2c }]));
+  const roofBits = [], acUnits = [], tanks = [];
+  for (const b of map.buildings) {
+    const at = (fx, fz) => V(b.x + fx * b.w * 0.35, b.h, b.z + fz * b.d * 0.35);
+    roofBits.push({ p: at(rnd() - 0.5, rnd() - 0.5), s: V(3 + rnd() * 1.5, 2.6, 2.5 + rnd()) });
+    for (let k = 0; k < 2 + Math.floor(rnd() * 4); k++) acUnits.push({ p: at(rnd() * 2 - 1, rnd() * 2 - 1), ry: rnd() < 0.5 ? 0 : Math.PI / 2, s: V(1.3, 0.9, 0.9) });
+    if (b.h > 18 && rnd() < 0.6) tanks.push({ p: at(rnd() * 2 - 1, rnd() * 2 - 1), s: V(1, 0.9 + rnd() * 0.4, 1) });
+  }
+  inst(box, new THREE.MeshStandardMaterial({ color: 0x3a3b3f, roughness: 0.8 }), roofBits);
+  inst(box, roofMetal, acUnits);
+  const tank = mergeGeometries([new THREE.CylinderGeometry(1.3, 1.3, 2.6, 14).translate(0, 3.2, 0), new THREE.ConeGeometry(1.4, 0.7, 14).translate(0, 4.85, 0),
+    ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, c]) => new THREE.BoxGeometry(0.12, 1.9, 0.12).translate(a * 0.8, 0.95, c * 0.8))]);
+  inst(tank, new THREE.MeshStandardMaterial({ color: 0x5b4434, roughness: 0.85 }), tanks);
 
   // ---- neon: a sign on every facade that looks onto a road, a soft pool of its colour on the pavement ----
   const glow = glowTexture(), pools = [];
@@ -243,9 +291,9 @@ export function buildWorld(scene, map, U) {
   inst(crown, new THREE.MeshStandardMaterial({ color: 0x2f4a1f, roughness: 0.6, alphaMap: frondTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), palms);
 
   // ---- park trees and the plaza fountain ----
-  const bark = new THREE.CylinderGeometry(0.12, 0.2, 3.2, 7).translate(0, 1.6, 0), leaf = new THREE.IcosahedronGeometry(1.9, 1).translate(0, 4.2, 0);
+  const bark = new THREE.CylinderGeometry(0.12, 0.2, 3.2, 7).translate(0, 1.6, 0), leaf = canopyGeometry(rnd);
   inst(bark, new THREE.MeshStandardMaterial({ color: 0x3b2d22, roughness: 0.95 }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), s: V(t.s, t.s, t.s) })));
-  inst(leaf, new THREE.MeshStandardMaterial({ color: 0x1f4a2a, roughness: 0.8, flatShading: true }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), ry: t.h, s: V(t.s, t.s * 0.9, t.s), color: 0x1f4a2a + (Math.floor(t.h * 40) << 8) })));
+  inst(leaf, new THREE.MeshStandardMaterial({ color: 0x1f4a2a, roughness: 0.8, alphaMap: leafTexture(), alphaTest: 0.5, side: THREE.DoubleSide }), map.trees.map(t => ({ p: V(t.x, CURB, t.z), ry: t.h, s: V(t.s, t.s * 0.9, t.s), color: 0x1f4a2a + (Math.floor(t.h * 40) << 8) })));
   const fo = map.fountain;
   inst(new THREE.CylinderGeometry(fo.r, fo.r, 0.9, 24).translate(0, 0.45, 0), new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6 }), [{ p: V(fo.x, CURB, fo.z) }]);
   inst(new THREE.CylinderGeometry(fo.r - 0.25, fo.r - 0.25, 0.05, 24).translate(0, 0.86, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(0x22e6ff).multiplyScalar(2.2) }), [{ p: V(fo.x, CURB, fo.z) }], { shadow: false });
