@@ -5,7 +5,7 @@
    Everything is in the character's own frame (heading up, metres right and ahead), because that is the frame the pad is
    read in. The route is the street graph from here to the target, cut short as soon as the way ahead is clear; it is
    shown as numbered waypoints, never pressed for the AI: the controller still works the five bars itself. */
-import { NODES, EDGES, PLACES } from './sim.js';
+import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 
 const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35;
 const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
@@ -152,7 +152,7 @@ export function createEgo(sim) {
     ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, W, H); ctx.clip();
     ctx.fillStyle = '#10141c'; ctx.fillRect(x0, y0, W, H);
     for (const [a, b] of EDGES) {
-      const [ax, az] = NODES[a], [bx, bz] = NODES[b], hw = 7.5;
+      const [ax, az] = NODES[a], [bx, bz] = NODES[b], hw = ROAD_HW;
       poly([[Math.min(ax, bx) - hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.min(az, bz) - hw], [Math.max(ax, bx) + hw, Math.max(az, bz) + hw], [Math.min(ax, bx) - hw, Math.max(az, bz) + hw]], '#2c3240');
     }
     for (const b of sim.map.buildings) box(b.x, b.z, 0, b.w / 2, b.d / 2, '#5a6378');
