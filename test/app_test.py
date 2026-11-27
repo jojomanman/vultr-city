@@ -59,10 +59,10 @@ r = req("/api/decide", {"session": "k", "frame": fr, "state": {}})
 ok("no key -> 502, no detail leaked", r[0] == 502 and "no-such-key" not in r[1], r)
 driver.KEY_FILE = real_key
 
-driver.call = lambda m, f, s, e: (driver.parse('{"goal":"x — y","action":"enter_vehicle","target":"car3","speed":999,"why":"w"}'), 5, 9)
-r = req("/api/decide", {"session": "s1", "frame": fr, "state": {"t": 3, "cash": 10, "state": "on foot", "doing": None}})
-d = json.loads(r[1]).get("decision", {})
-ok("decision returned, speed clamped, em-dash removed", r[0] == 200 and d.get("speed") == 140 and "—" not in d.get("goal", "—"), r)
+driver.call = lambda m, f, s, e: (driver.parse('{"motive":"greed","goal":"x — y","stick":"car3","press":"enter_exit","speed":999,"why":"w"}'), 5, 9)
+r = req("/api/decide", {"session": "s1", "frame": fr, "state": {"t": 3, "cash": 10, "state": "on foot"}})
+d = json.loads(r[1]).get("intent", {})
+ok("intent returned, speed clamped, em-dash removed", r[0] == 200 and d.get("speed") == 140 and d.get("press") == "enter_exit" and "—" not in d.get("goal", "—"), r)
 r = req("/api/decide", {"session": "s1", "frame": fr, "state": {}, "model": "evil"})
 ok("unknown model -> default", r[0] == 200 and json.loads(r[1])["model"].startswith("deepseek"), r)
 r = req("/api/decide", {"session": "s1", "frame": fr, "state": {}})
@@ -72,14 +72,15 @@ ok("daily cap -> 429", r[0] == 429 and "daily" in r[1], r)
 A.sessions["old"] = {"first": time.time() - A.SESSION_AI_S - 1, "last": 0, "stamps": [], "calls": 0}
 r = req("/api/decide", {"session": "old", "frame": fr, "state": {}})
 ok("session past 15 min -> 429", r[0] == 429 and "15 minute" in r[1], r)
-ok("decisions logged", A.db.execute("SELECT count(*) FROM decisions WHERE session='s1'").fetchone()[0] == 2)
-A.db.execute("DELETE FROM decisions WHERE session IN ('s1', 'k')")
+ok("intents logged", A.db.execute("SELECT count(*) FROM intents WHERE session='s1' AND stick='car3'").fetchone()[0] == 2)
+A.db.execute("DELETE FROM intents WHERE session IN ('s1', 'k')")
 
-for text, want in [('{"action":"fly","target":"car 3; drop"}', ("wait", None)), ("junk", None), ("[1]", None),
-                   ('sure: {"action":"attack","target":"ped7","speed":"fast"}', ("attack", "ped7"))]:
+for text, want in [('{"press":"autodrive","stick":"car 3; drop"}', (None, None, "run")), ("junk", None), ("[1]", None),
+                   ('sure: {"press":"punch","stick":"ped7","speed":"fast"}', ("punch", "ped7", "run")),
+                   ('{"press":"handbrake","stick":"NW","speed":-5}', ("handbrake", "nw", 0.0))]:
     try:
         got = driver.parse(text)
-        got = (got["action"], got["target"])
+        got = (got["press"], got["stick"], got["speed"])
     except ValueError:
         got = None
     ok("parse " + text[:34], got == want, got)

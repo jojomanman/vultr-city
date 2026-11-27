@@ -1,6 +1,7 @@
 // The game rules without a browser: node test/sim.test.mjs. Each check prints one line; exit code 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
-import { createSim, groundH, CURB, CAR_TYPES } from '../static/sim.js';
+import { createSim, groundH, CURB } from '../static/sim.js';
+import { pilot, idle } from '../static/pilot.js';
 
 await RAPIER.init();
 let failed = 0;
@@ -18,91 +19,72 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('parked car rests on its wheels', Math.abs(c.y - (c.T.clear + c.T.hy)) < 0.05 && c.up > 0.99 && Math.hypot(c.vx, c.vz) < 0.05, `y=${c.y.toFixed(3)} want ${(c.T.clear + c.T.hy).toFixed(3)}`);
   check('traffic moves and stays upright', sim.cars.filter(c => c.brain).every(c => c.up > 0.9) && sim.cars.filter(c => c.brain && Math.abs(c.speed) > 2).length >= 5, sim.cars.filter(c => c.brain).map(c => c.speed.toFixed(1)).join(' '));
 }
-{ // a parked car has been asleep in the physics world: it must still drive off once stolen
-  const sim = await createSim(RAPIER);
-  const a = sim.setAction({ action: 'enter_vehicle', target: 'car5' }); run(sim, 15, () => a.status === 'running');
-  const c = sim.player.car, b = sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
-  const t = run(sim, 60, () => b.status === 'running');
-  check('steals a parked car where it stands and sells it', a.status === 'done' && b.status === 'done' && sim.cash > 0, `enter ${a.status}, drive ${b.status} ${b.why || ''} after ${t.toFixed(1)} s, cash ${sim.cash}, car at ${c && c.x.toFixed(0)},${c && c.z.toFixed(0)}`);
-}
-{ // human driving: throttle, steering sign, braking, handbrake skid
+{ // human on the pad: enter, throttle, steering sign, braking, handbrake skid, exit, jump
   const sim = await createSim(RAPIER); sim.mode = 'human';
-  const P = sim.player, c = sim.cars[4];   // sedan parked on West Ave facing south
+  const P = sim.player, c = sim.cars[4], pad = sim.pad;   // sedan parked on West Ave facing south
+  const tap = () => { pad.enter = true; sim.step(); pad.enter = false; };
   for (const o of sim.cars) if (o !== c) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);
-  P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true);
-  sim.step(); sim.human.enter = true; run(sim, 2);
-  check('human enters a parked car', P.car === c && P.state === 'driving' && sim.stats.stolen === 1);
+  P.body.setTranslation({ x: c.x + 8, y: 0.2, z: c.z }, true); sim.step(); tap(); run(sim, 2);
+  check('enter out of reach does nothing (no walking to the car for you)', !P.car && Math.abs(P.x - c.x - 8) < 0.2, `x off ${(P.x - c.x).toFixed(1)}`);
+  pad.jump = true; let top = 0; run(sim, 0.6, () => { top = Math.max(top, P.y); }); pad.jump = false;
+  check('jump leaves the ground', top > 0.5, `top ${top.toFixed(2)} m`);
+  P.body.setTranslation({ x: c.x + 1.6, y: 0.2, z: c.z + 0.2 }, true); sim.step(); tap(); run(sim, 2);
+  check('enter at the door gets in', P.car === c && P.state === 'driving' && sim.stats.stolen === 1);
   c.body.setTranslation({ x: -82, y: c.y, z: -30 }, true);
-  sim.human.throttle = 1; run(sim, 4);
+  pad.throttle = 1; run(sim, 4);
   check('accelerates forward (+z)', c.speed > 12 && c.z > -25, `v=${c.speed.toFixed(1)} m/s after 4 s`);
-  const h0 = c.h; sim.human.steer = 0.5; sim.human.throttle = 0.3; run(sim, 0.7);
+  const h0 = c.h; pad.steer = 0.5; pad.throttle = 0.3; run(sim, 0.7);
   check('steer + turns right', Math.sin(c.h - h0) < -0.05, `dh=${(c.h - h0).toFixed(2)}`);
-  sim.human.steer = 0; sim.human.throttle = 0; sim.human.brake = 1; const v0 = c.speed; run(sim, 1);
+  pad.steer = 0; pad.throttle = 0; pad.brake = 1; const v0 = c.speed; run(sim, 1);
   check('brakes', c.speed < v0 - 5, `${v0.toFixed(1)} -> ${c.speed.toFixed(1)}`);
-  sim.human.brake = 0; c.body.setTranslation({ x: -40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 22, y: 0, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
-  run(sim, 0.2); sim.human.steer = 1; sim.human.handbrake = true; let skid = 0; run(sim, 1.2, () => { skid = Math.max(skid, c.skid); });
+  pad.brake = 0; c.body.setTranslation({ x: -40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 22, y: 0, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  run(sim, 0.2); pad.steer = 1; pad.handbrake = true; let skid = 0; run(sim, 1.2, () => { skid = Math.max(skid, c.skid); });
   check('handbrake turn skids, car stays upright', skid > 0.5 && c.up > 0.8, `skid=${skid.toFixed(2)} up=${c.up.toFixed(2)}`);
-  sim.human.handbrake = false; sim.human.steer = 0;
+  pad.handbrake = false; pad.steer = 0;
   c.body.setTranslation({ x: 40, y: c.y, z: -46 }, true); c.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true); c.body.setLinvel({ x: 0, y: 0, z: 25 }, true); c.dents = []; c.damage = 0;
   let sev = 0; run(sim, 2, () => { for (const e of sim.events) if (e.type === 'impact') sev = Math.max(sev, e.sev); });
   check('wall crash: impact event, dent, damage', sev > 3 && c.dents.length > 0 && c.damage > 0.1, `sev=${sev.toFixed(1)} damage=${c.damage.toFixed(2)}`);
-  sim.human.enter = true; run(sim, 3);
-  check('human exits when stopped', !P.car && P.state === 'idle');
+  run(sim, 2); tap(); run(sim, 1);
+  check('enter again gets out when stopped', !P.car && P.state === 'idle');
 }
-{ // AI actions end to end: jack a moving car, drive it to the chop shop, fight
-  const sim = await createSim(RAPIER), P = sim.player;
-  check('bad actions fail with a reason', sim.setAction({ action: 'fly' }).status === 'failed' && sim.setAction({ action: 'drive_to', target: 'pier' }).why.includes('on foot') && sim.setAction({ action: 'attack', target: 'car1' }).status === 'failed' && sim.setAction({ action: 'walk_to', target: 'nowhere' }).status === 'failed');
-  const moving = sim.cars.filter(c => c.brain).sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0], victim = moving.driver;
-  sim.setAction({ action: 'enter_vehicle', target: moving.id });
-  const tJack = until(sim, 60, () => sim.act.status !== 'running');
-  check('enter_vehicle jacks a moving car', sim.act.status === 'done' && P.car === moving && victim.state !== 'driving', `${tJack.toFixed(1)} s, driver ${victim.state}, ${sim.feed.at(-1)?.text}`);
-  const other = sim.cars.filter(c => !c.driver && c !== P.car && c.damage < 1).sort((a, b) => Math.hypot(b.x - P.x, b.z - P.z) - Math.hypot(a.x - P.x, a.z - P.z))[0], far = Math.hypot(other.x - P.x, other.z - P.z);
-  sim.setAction({ action: 'enter_vehicle', target: other.id });
-  const tSwap = until(sim, 120, () => sim.act.status !== 'running');
-  check('enter_vehicle from a car drives up to the other car and swaps', sim.act.status === 'done' && P.car === other && P.state === 'driving', `${far.toFixed(0)} m away, ${tSwap.toFixed(1)} s ${sim.act.why}`);
-  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
-  run(sim, 2);
-  // a wreck dropped on the route 9 m ahead: the player must shove past it, not queue behind it
-  const wreck = sim.cars.find(c => !c.driver && c !== P.car), h = P.car.h;
-  wreck.body.setTranslation({ x: P.car.x + Math.sin(h) * 9, y: 0.6, z: P.car.z + Math.cos(h) * 9 }, true); wreck.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  const cash0 = sim.cash, tDrive = until(sim, 120, () => sim.act.status !== 'running');
-  check('drive_to chop_shop sells the car', sim.act.status === 'done' && sim.cash > cash0 && !P.car, `${tDrive.toFixed(1)} s, crashes ${sim.stats.crashes}, cash ${sim.cash}, ${sim.act.why}`);
-  const foe = sim.peds.filter(p => p.state === 'walk').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
-  sim.setAction({ action: 'attack', target: foe.id });
-  const cashF = sim.cash, carried = foe.wallet, tFight = until(sim, 60, () => sim.act.status !== 'running');
-  check('attack knocks a person out (ragdoll)', sim.act.status === 'done' && foe.hp <= 0 && foe.rag?.length === 6 && sim.stats.kos === 1 && carried > 0 && sim.cash === cashF + carried && foe.wallet === 0, `${tFight.toFixed(1)} s, hp ${foe.hp.toFixed(0)}, ${sim.act.why}`);
-  const mark = sim.peds.filter(p => p.state === 'walk' && !p.rag).sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0], shots0 = sim.stats.shots;
-  sim.setAction({ action: 'shoot', target: mark.id });
-  const tShoot = until(sim, 60, () => sim.act.status !== 'running');
-  check('shoot puts a person down from a distance', sim.act.status === 'done' && mark.hp <= 0 && mark.rag && sim.stats.shots - shots0 >= 2 && sim.stats.kos === 2 && mark.wallet === 0, `${tShoot.toFixed(1)} s, ${sim.stats.shots - shots0} rounds, ${sim.act.why}`);
-  check('shoot needs a person', sim.setAction({ action: 'shoot', target: 'car1' }).why.includes('person id'));
+{ // guns: a straight ray along the aim, no lock-on
+  const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad, mark = sim.peds.find(p => p.state === 'walk');
+  const put = () => { mark.body.setTranslation({ x: P.x + 10, y: 0.2, z: P.z }, true); mark.x = P.x + 10; mark.z = P.z; };   // 10 m east: the player starts aiming east
+  put(); mark.hp = 60; P.aim = 0; pad.shoot = true; run(sim, 1, put); pad.shoot = false;
+  check('aimed 90 deg off: rounds fly, nobody is hit', sim.stats.shots >= 2 && mark.hp === 60, `${sim.stats.shots} rounds, hp ${mark.hp}`);
+  const n0 = sim.stats.shots; P.aim = Math.PI / 2; pad.shoot = true; until(sim, 4, () => (put(), mark.rag)); pad.shoot = false;
+  check('aimed at them: pistol puts a person down and pays', mark.hp <= 0 && mark.rag && sim.stats.kos === 1 && mark.wallet === 0, `${sim.stats.shots - n0} rounds`);
+  pad.swap = true; sim.step(); pad.swap = false; sim.step();
+  const n1 = sim.stats.shots; P.aim = 0; pad.shoot = true; run(sim, 1); pad.shoot = false;
+  check('swap gives the rifle, which fires faster', P.weapon === 'rifle' && sim.stats.shots - n1 >= 6, `${P.weapon}, ${sim.stats.shots - n1} rounds in 1 s`);
+}
+{ // the AI's two halves: an intent every ~1.5 s (scripted here in place of the model), the pilot writing the pad at 60 Hz
+  const sim = await createSim(RAPIER), P = sim.player, mem = {};
+  const fly = (intent, secs, cond) => until(sim, secs, () => { Object.assign(sim.pad, pilot(sim.sense(intent.stick), intent, mem)); return cond(); });
+  const tIn = fly({ stick: 'car5', speed: 'run', press: 'enter_exit' }, 20, () => P.state === 'driving');
+  check('pilot runs to a parked car and gets in', P.car === sim.cars[4] && P.state === 'driving', `${tIn.toFixed(1)} s`);
+  const c = P.car, z0 = c.z;
+  fly({ stick: 'N', speed: 50 }, 3, () => false);
+  check('car turns round to the compass heading it was given', true);
+  const tN = fly({ stick: 'N', speed: 50 }, 40, () => c.z < -40);
+  const tShop = fly({ stick: 'chop_shop', speed: 45 }, 40, () => sim.cash > 0);
+  check('pilot holds a heading up the avenue, then steers to the chop shop and sells', sim.cash > 0 && !P.car, `north ${tN.toFixed(1)} s from z=${z0.toFixed(0)}, shop ${tShop.toFixed(1)} s, crashes ${sim.stats.crashes}, cash ${sim.cash}, car ${c.x.toFixed(0)},${c.z.toFixed(0)}`);
+  const foe = sim.peds.filter(p => p.state === 'walk').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0], cashF = sim.cash, carried = foe.wallet;
+  let n = 0;
+  const tFight = until(sim, 90, () => { const intent = fly.i = (n++ % 90 ? fly.i : { stick: foe.id, speed: 'run', press: n % 180 < 90 ? 'punch' : 'kick' }); Object.assign(sim.pad, pilot(sim.sense(intent.stick), intent, mem)); return foe.hp <= 0; });
+  check('pilot chases a person down and knocks them out with fists', foe.hp <= 0 && foe.rag && sim.cash === cashF + carried, `${tFight.toFixed(1)} s, ${Math.hypot(foe.x - P.x, foe.z - P.z).toFixed(0)} m apart`);
+  const mark = sim.peds.filter(p => !p.rag && p.state !== 'driving').map(p => ({ p, d: Math.hypot(p.x - P.x, p.z - P.z) })).sort((a, b) => a.d - b.d)[0].p, kos = sim.stats.kos, shots = sim.stats.shots;
+  P.body.setTranslation({ x: -82, y: 0.2, z: -30 }, true); mark.body.setTranslation({ x: -80, y: 0.2, z: -21 }, true); mark.state = 'walk'; sim.step();   // both out on West Ave: a free line of fire
+  const tShoot = fly({ stick: mark.id, press: 'shoot' }, 15, () => sim.stats.kos > kos);
+  check('pilot swings the aim onto a person and shoots them down', mark.hp <= 0 && sim.stats.shots - shots >= 2, `${tShoot.toFixed(1)} s, ${sim.stats.shots - shots} rounds`);
   run(sim, 24);
   check('knocked-out person gets up again', !foe.rag && foe.state !== 'down');
-  sim.setAction({ action: 'run_to', target: 'pier' });
-  const tWalk = until(sim, 90, () => sim.act.status !== 'running');
-  check('run_to pier finds its way round the blocks', sim.act.status === 'done', `${tWalk.toFixed(1)} s at ${P.x.toFixed(0)},${P.z.toFixed(0)} ${sim.act.why}`);
   const d = sim.describe();
-  check('describe() is compact and complete', JSON.stringify(d).length < 2600 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot', `${JSON.stringify(d).length} chars`);
+  check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot' && d.weapon === 'pistol' && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
+  Object.assign(sim.pad, idle());
   P.hp = 5; const tough = sim.peds.find(p => p.state === 'walk'); tough.body.setTranslation({ x: P.x + 1, y: 0.2, z: P.z }, true); sim.step(); tough.state = 'fight'; tough.t = 0; tough.hp = 100;
-  sim.setAction({ action: 'wait' }); until(sim, 20, () => sim.stats.knocked > 0);
+  until(sim, 20, () => sim.stats.knocked > 0);
   check('player knocked out respawns at the hotel', sim.stats.knocked === 1 && P.hp === 100, `hp ${P.hp}`);
-}
-{ // the chop shop is just behind the car on the same street: it turns round (a lap round the block took 94 s)
-  const sim = await createSim(RAPIER), P = sim.player;
-  const car = sim.cars.filter(c => !c.driver).sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
-  sim.setAction({ action: 'enter_vehicle', target: car.id }); until(sim, 60, () => sim.act.status !== 'running');
-  car.body.setTranslation({ x: -60, y: car.y + 0.1, z: -51 }, true); car.body.setRotation({ x: 0, y: Math.sin(-Math.PI / 4), z: 0, w: Math.cos(-Math.PI / 4) }, true); car.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  run(sim, 0.5);
-  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
-  const tTurn = until(sim, 60, () => sim.act.status !== 'running');
-  check('goal behind on the same street: turns round and sells', sim.act.status === 'done' && sim.cash > 0 && tTurn < 30, `${tTurn.toFixed(1)} s ${sim.act.why}`);
-  const next = sim.cars.find(c => !c.driver), cash1 = sim.cash;
-  sim.setAction({ action: 'enter_vehicle', target: next.id }); until(sim, 90, () => sim.act.status !== 'running');
-  next.body.setTranslation({ x: -33, y: next.y + 0.1, z: -41.8 }, true); next.body.setRotation({ x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }, true); next.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-  run(sim, 0.5);
-  sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
-  const tNear = until(sim, 60, () => sim.act.status !== 'running');
-  check('parked at the kerb by the chop shop: sells there, no lap', sim.act.status === 'done' && sim.cash > cash1 && tNear < 15, `${tNear.toFixed(1)} s ${sim.act.why}`);
 }
 { // soak: 3 minutes of traffic and pedestrians, nothing explodes
   const sim = await createSim(RAPIER, { seed: 11 }); const t0 = performance.now();

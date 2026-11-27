@@ -22,8 +22,8 @@ const [width, height] = size.split('x').map(Number);
     shot: name => page.screenshot({ path: path.join(out, name + '.jpg'), type: 'jpeg', quality: 90 }),
     log: o => console.log(JSON.stringify(o)),
     sample: async tag => {
-      const s = await page.evaluate(() => { const C = window.CITY; if (!C) return null; const P = C.sim.player, A = C.AI, a = C.sim.act;
-        return { fps: C.fps, q: C.gfx.quality, t: Math.round(C.sim.time), cash: C.sim.cash, state: P.state, calls: A.calls, lat: A.lat.slice(-1)[0], goal: A.goal, act: a && `${a.name} ${a.target} ${a.status}`, err: A.err, scripted: A.scripted, stats: C.sim.stats }; });
+      const s = await page.evaluate(() => { const C = window.CITY; if (!C) return null; const P = C.sim.player, A = C.AI, d = A.intent;
+        return { fps: C.fps, q: C.gfx.quality, t: Math.round(C.sim.time), cash: C.sim.cash, state: P.state, calls: A.calls, lat: A.lat.slice(-1)[0], goal: A.goal, motive: A.motive, intent: `${d.stick} ${d.speed} ${d.press}`, err: A.err, scripted: A.scripted, stats: C.sim.stats }; });
       samples.push({ tag, ...s }); console.log(JSON.stringify({ tag, ...s })); return s;
     } };
   let failure = null;

@@ -1,10 +1,10 @@
-"""The AI player's model call: a camera frame + game state in, one decision out.
+"""The AI player's model call: a camera frame + game state in, one intent out.
 
-A vision model on Vultr Serverless Inference answers in about a second. That is too slow to steer or
-throw a punch, so it only makes the choices a player makes every second or two: what am I up to, and
-which single action next (steal that car, fight him, drive to the chop shop). The game's executor and
-its 60 Hz driving controller carry the action out between calls. Nothing scripts the model's goals.
-The call streams so the time to first token can be shown next to the total.
+A vision model on Vultr Serverless Inference answers in about a second. That is too slow to hold a
+steering wheel or time a punch, so it states an intent the way a player thinks one: where the stick
+points, how fast, which button. The page's pilot (static/pilot.js) turns that into gamepad values 60
+times a second. There is no route planner and no aim lock behind it: navigation is the model's job.
+Nothing scripts its goals. The call streams so the time to first token can be shown next to the total.
 """
 import json
 import os
@@ -15,16 +15,18 @@ from pathlib import Path
 
 API = "https://api.vultrinference.com/v1/chat/completions"
 KEY_FILE = Path("/opt/agent/.config/vultr-inference-key")
-ACTIONS = ("walk_to", "run_to", "attack", "shoot", "enter_vehicle", "exit_vehicle", "drive_to", "ram", "flee", "wait")
+PRESS = ("punch", "kick", "shoot", "jump", "enter_exit", "handbrake", "swap")
 
-SYSTEM = """You are the player in an open-world crime sandbox: a neon coast city at dusk. Nobody gives you missions, you decide what to do. You can steal cars (parked ones, or pull the driver out of a moving one), fight people, drive anywhere, and sell stolen cars at the chop_shop for cash (valuable, undamaged cars pay most). Knocking someone out gets you the cash they carry ("cash" under people: most carry little, a few carry a lot). At 0 health you lose cash and wake up at the hotel.
-About every 1.5 s you get an image and the state. Image: left is your chase camera; right is a north-up map centred on you (pink arrow = you, coloured rectangles = cars with ids, yellow dots = people, red dots = people attacking you, cyan squares = places).
-State: "cars", "people" and "places" list ids with dist (m) and compass dir; "doing" is your current action and its status; "events" are the latest things that happened.
-An executor carries out your action between your decisions (it walks, fights and drives the route), so choose one action and keep it until its status is done or failed, unless something dangerous comes up. Finish what you start: sitting in a stolen car that still drives, sell it before going for another one. Sending the same action and target again keeps it going. If "doing" failed, read its "problem" and choose differently.
+SYSTEM = """You are the villain of an open-world crime sandbox video game: a neon coast city at dusk. Nobody gives you missions. You are a cartoon game crook with your own motive, and you say which one drives you right now: get rich fast, rob whoever carries the most cash, take revenge on whoever just hit you, pick fights to rule the block, steal the best car in town, cause the biggest pile-up. Change motive when the game gives you a reason.
+What pays: knocking someone out gets the cash they carry ("cash" under people); stolen cars sell at the chop_shop (stop the car there; valuable, undamaged cars pay most). At 0 health you lose cash and wake up at the hotel. Fighting is the heart of the game: fists and kicks up close, the pistol or rifle from a distance.
+You play on a gamepad, like a human. About every 1.5 s you get an image and the state, and you answer with what your hands do until the next answer. A fast controller holds exactly that (stick direction, speed, button) between your answers; it does NOT find routes and does NOT avoid buildings for you.
+Image: left is your chase camera; right is a north-up map centred on you (pink arrow = you, grey = streets, dark blocks = buildings, coloured rectangles = cars with ids, yellow dots = people, red dots = people attacking you, cyan squares = places).
+State: "facing" is your compass heading; "open" is how many metres are free to the N, E, S and W of you; "cars", "people" and "places" list ids with dist (m) and compass dir; people have "clear": true when nothing stands between you (needed to shoot or walk straight at them); "events" are the latest things that happened.
 Reply with ONLY one JSON object, no prose:
-{"goal": "what you are up to, max 10 words", "action": "walk_to" | "run_to" | "attack" | "shoot" | "enter_vehicle" | "exit_vehicle" | "drive_to" | "ram" | "flee" | "wait", "target": an id from cars, people or places, or null, "speed": km/h 20-140 when driving, "why": "the reason, max 10 words"}
-walk_to / run_to: any id. attack: a person id, fights until they are down. shoot: a person id, pistol from up to 22 m with a clear line, shoots until they are down. enter_vehicle: a car id, takes it (pulls the driver out); from inside a car it drives you up to that car and swaps. exit_vehicle: get out. drive_to: a place, car or person id, needs a car. ram: a car or person id, needs a car. flee: run from attackers. wait: do nothing.
-Play with your own style and vary what you do; do not repeat one loop forever."""
+{"motive": "your villain motive, max 8 words", "goal": "what you are doing now, max 10 words", "stick": an id from cars, people or places, or "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW", or null, "speed": km/h 0-140 in a car, "walk" | "run" on foot, "press": "punch" | "kick" | "shoot" | "jump" | "enter_exit" | "handbrake" | "swap" | null, "why": "the reason, max 10 words"}
+stick: an id points the stick (or the car) straight at that thing in a straight line; a compass point holds that heading. In a car, drive along streets: hold a compass heading with plenty of "open" metres, and only point at an id when it is near and the way is free. Pointing a car at a person or car rams it. null = stand still or brake.
+press punch / kick: lands when a person is within arm's reach in front of you, so put the stick on that person. shoot: your aim turns toward the stick target and fires when lined up; bullets fly straight and walls stop them. swap: next weapon (pistol, rifle, fists). enter_exit: on foot it takes the car whose door you are at (stick on the car; pulls the driver out), in a car it brakes and gets out. handbrake: for sharp turns. jump: on foot.
+Finish what you start: in a stolen car that still drives, get it to the chop_shop. If you are stuck against a wall, pick a heading with more "open" metres. Vary what you do; do not repeat one loop forever."""
 
 
 def _key():
@@ -32,8 +34,8 @@ def _key():
 
 
 def call(model, frame_b64, state, effort="none", timeout=8):
-    """Returns (decision dict, ttft_ms, total_ms). Raises on HTTP or parse failure."""
-    body = {"model": model, "stream": True, "max_tokens": 200, "temperature": 0.5, "reasoning_effort": effort,
+    """Returns (intent dict, ttft_ms, total_ms). Raises on HTTP or parse failure."""
+    body = {"model": model, "stream": True, "max_tokens": 220, "temperature": 0.5, "reasoning_effort": effort,
             "messages": [{"role": "system", "content": SYSTEM},
                          {"role": "user", "content": [
                              {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{frame_b64}"}},
@@ -60,20 +62,23 @@ def _clean(text, n):
 
 
 def parse(text):
-    """The model's reply as a decision the game can trust: known action, id-shaped target, bounded strings."""
+    """The model's reply as an intent the game can trust: known button, id-shaped stick, bounded strings."""
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
         raise ValueError(f"no JSON in reply: {text[:80]!r}")
     p = json.loads(m.group(0))
     if not isinstance(p, dict):
         raise ValueError("reply is not an object")
-    try:
-        speed = max(10.0, min(140.0, float(p.get("speed") or 60)))
-    except (TypeError, ValueError):
-        speed = 60.0
-    target = p.get("target")
-    return {"goal": _clean(p.get("goal") or "", 90),
-            "action": p.get("action") if p.get("action") in ACTIONS else "wait",
-            "target": target if isinstance(target, str) and re.fullmatch(r"[a-z_0-9]{1,24}", target) else None,
+    speed = p.get("speed")
+    if speed not in ("walk", "run"):
+        try:
+            speed = max(0.0, min(140.0, float(speed)))
+        except (TypeError, ValueError):
+            speed = "run"
+    stick = p.get("stick").lower() if isinstance(p.get("stick"), str) else None
+    return {"motive": _clean(p.get("motive") or "", 70),
+            "goal": _clean(p.get("goal") or "", 90),
+            "stick": stick if stick and re.fullmatch(r"[a-z_0-9]{1,24}", stick) else None,
             "speed": speed,
+            "press": p.get("press") if p.get("press") in PRESS else None,
             "why": _clean(p.get("why") or "", 80)}

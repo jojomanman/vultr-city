@@ -1,16 +1,19 @@
 /* The page: game loop, human input, HUD, and the loop that lets the model play.
-   Split of work between the two brains: the model decides WHAT to do about every 1.5 s (goal + one action);
-   the sim's executor and the 60 Hz driving controller do the fine adjustments in between (sim.ext is the slot
-   for a learned fine controller). The model never steers directly, so its latency cannot crash the car. */
+   One gamepad (sim.pad) is the only way to play. A human writes it from the keyboard. For the AI two brains
+   write it: the model states an intent about every 1.5 s (goal, motive, where the stick points, speed, one
+   button), and pilot.js turns that intent into stick, pedal and button values 60 times a second. Nothing
+   plans a route or locks an aim for the model: a wrong heading drives into a wall. */
 import RAPIER from './vendor/rapier.es.js';
 import { createSim, NODES, EDGES, ROAD_HW, RAIL_Z, PLACES } from './sim.js';
 import { createGfx } from './gfx.js';
+import { pilot, idle } from './pilot.js';
 
 const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1500, params = new URLSearchParams(location.search);
 await RAPIER.init();
 const sim = await createSim(RAPIER), canvas = $('game'), gfx = await createGfx(canvas, sim);
 const session = Math.random().toString(36).slice(2, 12);
-const AI = { model: null, inflight: false, lastCall: -1e9, lat: [], ttft: [], log: [], goal: '', why: '', decision: null, errors: 0, err: '', calls: 0, scripted: false };
+const REST = { stick: null, speed: 'walk', press: null };
+const AI = { model: null, inflight: false, lastCall: -1e9, lat: [], ttft: [], log: [], goal: '', motive: '', why: '', intent: REST, mem: {}, errors: 0, err: '', calls: 0, scripted: false };
 window.CITY = { sim, gfx, AI };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the chase-camera frame and a north-up map with the same ids as its state ----
@@ -48,18 +51,19 @@ function frameJpeg() {   // must run right after gfx.render: the drawing buffer 
 }
 
 // ---- the model plays ----
-/* Used only when the model cannot be reached (cap hit, network): keeps the city alive and says so in the panel. */
+/* Used only when the model cannot be reached (cap hit, network): keeps the city alive and says so in the panel.
+   It points the stick straight at things, so it bumps into buildings a lot. */
 function scripted() {
-  const s = sim.describe(), sell = s.car && s.car.stolen, car = s.cars.find(c => c.state !== 'wrecked'), ped = s.people.find(p => p.state === 'walking');
-  if (sell) return { goal: 'Sell this car at the chop shop', action: 'drive_to', target: 'chop_shop', speed: 60, why: 'scripted fallback' };
-  if (ped && ped.dist < 12 && s.t % 40 < 12) return { goal: 'Pick a fight', action: 'attack', target: ped.id, why: 'scripted fallback' };
-  return car ? { goal: `Steal the ${car.color} ${car.type}`, action: 'enter_vehicle', target: car.id, why: 'scripted fallback' } : { goal: 'Look around', action: 'walk_to', target: 'pier', why: 'scripted fallback' };
+  const s = sim.describe(), car = s.cars.find(c => c.state !== 'wrecked'), ped = s.people.find(p => p.state === 'walking');
+  const base = { motive: 'none: the model is offline', why: 'scripted fallback' };
+  if (s.car && s.car.stolen) return { ...base, goal: 'Sell this car at the chop shop', stick: 'chop_shop', speed: 40, press: null };
+  if (ped && ped.dist < 12 && s.t % 40 < 12) return { ...base, goal: 'Pick a fight', stick: ped.id, speed: 'run', press: 'punch' };
+  return car ? { ...base, goal: `Steal the ${car.color} ${car.type}`, stick: car.id, speed: 'run', press: 'enter_exit' } : { ...base, goal: 'Look around', stick: 'pier', speed: 'walk', press: null };
 }
+const speedText = d => typeof d.speed === 'number' ? Math.round(d.speed) + ' km/h' : d.speed;
 function apply(d, ms) {
-  const cur = sim.act, same = cur && cur.status === 'running' && cur.name === d.action && cur.target === (d.target || null);
-  if (same) cur.speed = Math.max(10, Math.min(140, +d.speed || cur.speed)); else sim.setAction(d);
-  AI.goal = d.goal || ''; AI.why = d.why || ''; AI.decision = d;
-  AI.log.unshift(`${String(Math.round(sim.time)).padStart(4)} s  ${ms ? String(ms).padStart(5) + ' ms' : ' script '}  ${d.action}${d.target ? ' ' + d.target : ''}${same ? ' (keeps going)' : ''}`);
+  AI.intent = d; AI.goal = d.goal || ''; AI.motive = d.motive || ''; AI.why = d.why || '';
+  AI.log.unshift(`${String(Math.round(sim.time)).padStart(4)} s  ${ms ? String(ms).padStart(5) + ' ms' : ' script '}  ${d.stick || 'stick centred'} · ${speedText(d)}${d.press ? ' · ' + d.press : ''}`);
   AI.log.length = Math.min(AI.log.length, 5);
 }
 async function decide(now) {
@@ -72,7 +76,7 @@ async function decide(now) {
     const ms = Math.round(performance.now() - t0);
     AI.model = j.model; AI.calls++; AI.errors = 0; AI.err = ''; AI.scripted = false;
     AI.lat.push(ms); AI.ttft.push(j.ttft_ms); if (AI.lat.length > 60) { AI.lat.shift(); AI.ttft.shift(); }
-    if (sim.mode === 'ai') apply(j.decision, ms);
+    if (sim.mode === 'ai') apply(j.intent, ms);
   } catch (e) {
     AI.errors++; AI.err = String(e.message || e).slice(0, 90);
     if (AI.errors >= 3 && sim.mode === 'ai') { AI.scripted = true; apply(scripted(), 0); }
@@ -80,13 +84,11 @@ async function decide(now) {
   AI.inflight = false;
 }
 
-// ---- a human plays ----
-const keys = new Set(), H = sim.human;
+// ---- a human plays: the same pad, written from the keyboard ----
+const keys = new Set(), pad = sim.pad, wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 addEventListener('keydown', e => {
   if (e.target.tagName === 'SELECT') return;
   keys.add(e.code);
-  if (sim.mode !== 'human' || e.repeat) return;
-  if (e.code === 'KeyF') H.enter = true; if (e.code === 'KeyJ') H.punch = true; if (e.code === 'KeyK') H.kick = true;
   if (e.code === 'Space') e.preventDefault();
 });
 addEventListener('keyup', e => keys.delete(e.code));
@@ -94,13 +96,15 @@ addEventListener('blur', () => keys.clear());
 canvas.addEventListener('pointermove', e => { if (e.buttons) gfx.orbit(e.movementX * 0.006); });
 function input() {
   const k = c => keys.has(c) ? 1 : 0, fw = k('KeyW') - k('KeyS'), rt = k('KeyD') - k('KeyA'), h = gfx.heading;
-  H.mx = Math.sin(h) * fw - Math.cos(h) * rt; H.mz = Math.cos(h) * fw + Math.sin(h) * rt;   // camera-relative; screen right is -x at heading 0
-  H.run = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  H.steer = rt; H.throttle = fw; H.brake = 0; H.handbrake = keys.has('Space');
+  pad.mx = Math.sin(h) * fw - Math.cos(h) * rt; pad.mz = Math.cos(h) * fw + Math.sin(h) * rt;   // camera-relative; screen right is -x at heading 0
+  pad.run = !!(k('ShiftLeft') || k('ShiftRight'));
+  pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = !!k('Space');   // Space: handbrake in a car, jump on foot
+  pad.enter = !!k('KeyF'); pad.punch = !!k('KeyJ'); pad.kick = !!k('KeyK'); pad.shoot = !!k('KeyL'); pad.swap = !!k('KeyQ');
+  pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * 6));   // the gun follows the camera you drag
 }
 $('mode').onclick = () => {
-  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; sim.act = null;
-  $('mode').textContent = sim.mode === 'ai' ? 'Drive yourself' : 'Let the model play';
+  sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = REST; Object.assign(pad, idle());
+  $('mode').textContent = sim.mode === 'ai' ? 'Play yourself' : 'Let the model play';
   $('keys').style.display = sim.mode === 'human' ? 'block' : 'none'; $('ai').style.opacity = sim.mode === 'human' ? 0.45 : 1;
 };
 $('quality').onchange = e => { gfx.setQuality(e.target.value); autoQ = false; };
@@ -110,8 +114,14 @@ fetch('api/models').then(r => r.json()).then(j => { $('model').innerHTML = j.mod
 
 // ---- HUD ----
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])), med = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
+/* The pad as text: proof on screen that the AI plays through sticks, pedals and buttons only. */
+function padText() {
+  const n = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(1), held = ['punch', 'kick', 'jump', 'shoot', 'enter', 'swap', 'handbrake'].filter(b => pad[b]).join(' ');
+  if (sim.player.state === 'driving') return `throttle ${n(pad.throttle)}  brake ${n(pad.brake)}  steer ${n(pad.steer)}  ${held}`;
+  return `stick ${n(pad.mx)},${n(pad.mz)}${pad.run ? ' run' : ''}  aim ${n(pad.look)}  ${held}`;
+}
 function hud() {
-  const P = sim.player, s = sim.stats, a = sim.act;
+  const P = sim.player, s = sim.stats, d = AI.intent;
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
   $('hp').firstElementChild.style.width = Math.max(0, P.hp) + '%';
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
@@ -119,10 +129,10 @@ function hud() {
   $('who').textContent = AI.scripted ? 'A script' : (AI.model || 'The model').replace(/-\d{4}$/, '');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">model not reachable (${esc(AI.err)}), scripted fallback is playing</span>`
     : AI.lat.length ? `decision <b>${AI.lat.at(-1)} ms</b> · median <b>${med(AI.lat)} ms</b> · first token <b>${med(AI.ttft)} ms</b> · ${AI.calls} calls` : AI.err ? `<span class="bad">${esc(AI.err)}</span>` : 'waiting for the first decision';
-  $('goal').textContent = AI.goal;
-  $('act').textContent = AI.decision ? `${AI.decision.action}(${AI.decision.target || ''})` : '';
+  $('goal').textContent = AI.goal; $('motive').textContent = AI.motive;
+  $('act').textContent = d === REST ? '' : `stick ${d.stick || 'centred'} · ${speedText(d)}${d.press ? ' · press ' + d.press : ''}`;
   $('why').textContent = AI.why;
-  $('status').innerHTML = a ? `<span class="${a.status === 'done' ? 'ok' : a.status === 'failed' ? 'bad' : 'run'}">${a.status}</span>${a.why ? ' · ' + esc(a.why) : ''} · ${a.t.toFixed(0)} s` : '';
+  $('pad').textContent = padText();
   $('log').innerHTML = AI.log.map(l => `<li>${esc(l)}</li>`).join('');
   $('feed').innerHTML = sim.feed.slice(-5).reverse().map(f => `<li>${esc(f.text)}</li>`).join('');
 }
@@ -137,7 +147,10 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000), events = []; last = now;
   if (sim.mode === 'human') input();
   acc += dt;
-  for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) { sim.step(); events.push(...sim.events); }
+  for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
+    if (sim.mode === 'ai') Object.assign(pad, pilot(sim.sense(AI.intent.stick), AI.intent, AI.mem));
+    sim.step(); events.push(...sim.events);
+  }
   if (acc > DT * 4) acc = 0;
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
   gfx.render(dt);

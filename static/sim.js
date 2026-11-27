@@ -1,5 +1,5 @@
-/* Vultr City simulation: map, physics, people, cars and the action executor. No rendering in here.
-   Why separate: the rules (stealing, fighting, driving, the AI's actions) run unchanged in node
+/* Vultr City simulation: map, physics, people, cars and the one gamepad every player writes. No rendering in here.
+   Why separate: the rules (stealing, fighting, driving, shooting) run unchanged in node
    (test/sim.test.mjs), so they are tested on the VPS where no GPU or browser may run.
    Physics is Rapier (Rust compiled to wasm): raycast-vehicle suspension, rigid-body ragdolls, a heightfield
    ground with real curbs. Conventions: metres, y up, +z south (the sea), heading h faces (sin h, cos h),
@@ -92,10 +92,10 @@ export async function createSim(R, { seed = 7 } = {}) {
   const rnd = mulberry(seed * 977 + 1), map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
-  const sim = { map, world, cars: [], peds: [], player: null, events: [], time: 0, cash: 0, mode: 'ai', act: null, feed: [],
-    human: { mx: 0, mz: 0, run: false, punch: false, kick: false, enter: false, steer: 0, throttle: 0, brake: 0, handbrake: false },
-    stats: { kos: 0, shots: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 },
-    drive: null, ext: null };   // drive = {s, plan} for an outside controller; ext = its latest answer (null: built-in v0)
+  const sim = { map, world, cars: [], peds: [], player: null, events: [], time: 0, cash: 0, mode: 'ai', feed: [],
+    // mx/mz = move stick (world axes), look = aim stick, the rest are pedals, wheel and buttons
+    pad: { mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false },
+    stats: { kos: 0, shots: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
 
   // ---- static world -------------------------------------------------------------------------------------
   {
@@ -190,17 +190,12 @@ export async function createSim(R, { seed = 7 } = {}) {
   const local = (c, x, z) => { const dx = x - c.x, dz = z - c.z, sh = Math.sin(c.h), ch = Math.cos(c.h); return [dx * ch - dz * sh, dx * sh + dz * ch]; };
   const door = c => { const o = c.T.hx + 0.65, sh = Math.sin(c.h), ch = Math.cos(c.h); return { x: c.x + o * ch + 0.2 * sh, z: c.z - o * sh + 0.2 * ch }; };
 
-  /* What a driver looks at: the nearest car or person in a 2.6 m corridor ahead, and for the player's car a ray for walls. */
-  function ahead(c, wallRay) {
+  /* What a driver looks at: the nearest car or person in a 2.6 m corridor ahead. */
+  function ahead(c) {
     let best = null;
     const see = (x, z, r, speed, kind) => { const [lx, lz] = local(c, x, z), d = lz - c.T.hz - r; if (d > -1 && d < 30 && Math.abs(lx) < 1.3 + r * 0.5 && (!best || d < best.dist)) best = { dist: Math.max(0, d), speed, kind }; };
     for (const o of sim.cars) if (o !== c) see(o.x, o.z, o.T.hz * 0.8, o.vx * Math.sin(c.h) + o.vz * Math.cos(c.h), 'car');
     for (const p of [...sim.peds, sim.player]) if (p.state !== 'driving' && p !== c.driver) see(p.x, p.z, 0.3, 0, 'ped');
-    if (wallRay) {
-      const sh = Math.sin(c.h), ch = Math.cos(c.h);
-      const hit = world.castRay(new R.Ray({ x: c.x + sh * (c.T.hz + 0.1), y: c.y + 0.2, z: c.z + ch * (c.T.hz + 0.1) }, { x: sh, y: 0, z: ch }), 30, true, undefined, grp(0xffff, G_WORLD));
-      if (hit && (!best || hit.timeOfImpact < best.dist)) best = { dist: hit.timeOfImpact, speed: 0, kind: 'wall' };
-    }
     return best;
   }
   /* Progress along a polyline path: advances c.seg, returns the aim point `look` metres on and the next corner. */
@@ -227,9 +222,9 @@ export async function createSim(R, { seed = 7 } = {}) {
     }
     return { aim, turnIn, turn, left: dist };
   }
-  function sensors(c, f, wallRay) {
+  function sensors(c, f) {
     const [lx, lz] = local(c, f.aim.x, f.aim.z);
-    return { speed: c.speed, headingErr: Math.atan2(-lx, lz) * 180 / Math.PI, aimDist: hyp(lx, lz), turnIn: f.turnIn, turn: f.turn, ahead: ahead(c, wallRay), stuck: c.stuck, t: sim.time };
+    return { speed: c.speed, headingErr: Math.atan2(-lx, lz) * 180 / Math.PI, aimDist: hyp(lx, lz), turnIn: f.turnIn, turn: f.turn, ahead: ahead(c), stuck: c.stuck, t: sim.time };
   }
   function trackStuck(c, wantSpeed) { c.stuck = wantSpeed > 1 && Math.abs(c.speed) < 0.5 ? c.stuck + DT : Math.max(0, c.stuck - DT * 2); }
 
@@ -241,7 +236,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     if (c.yieldT > 0 || c.damage >= 1) return applyControls(c, { brake: 1 });
     const plan = { speed: c.panic > 0 ? 85 : b.cruise }, f = follow(c, 5 + Math.abs(c.speed) * 0.45);
     trackStuck(c, plan.speed);
-    applyControls(c, control0(sensors(c, f, false), plan, c.mem));
+    applyControls(c, control0(sensors(c, f), plan, c.mem));
     if (c.stuck > 14 && hyp(c.x - sim.player.x, c.z - sim.player.z) > 55) respawn(c);
   }
   function respawn(c) {
@@ -269,10 +264,10 @@ export async function createSim(R, { seed = 7 } = {}) {
     const dx = tx - p.x, dz = tz - p.z, d = hyp(dx, dz);
     if (d > 0.05) p.h += clamp(wrap(Math.atan2(dx, dz) - p.h), -9 * DT, 9 * DT);
     const k = d > 0.05 ? speed / d : 0, vy = p.body.linvel().y;
-    p.body.setLinvel({ x: dx * k, y: Math.min(vy, 1), z: dz * k }, true);
+    p.body.setLinvel({ x: dx * k, y: p.air > 0 ? vy : Math.min(vy, 1), z: dz * k }, true);
     return d;
   }
-  const halt = p => p.body.setLinvel({ x: 0, y: Math.min(p.body.linvel().y, 0), z: 0 }, true);
+  const halt = p => p.body.setLinvel({ x: 0, y: p.air > 0 ? p.body.linvel().y : Math.min(p.body.linvel().y, 0), z: 0 }, true);
   const face = (p, x, z) => { p.h += clamp(wrap(Math.atan2(x - p.x, z - p.z) - p.h), -10 * DT, 10 * DT); };
   function seat(p, c) { p.state = 'driving'; p.car = c; c.driver = p; p.rag && unrag(p); p.body.setEnabled(false); }
   function unseat(p, c, side = 1) {
@@ -326,14 +321,22 @@ export async function createSim(R, { seed = 7 } = {}) {
       return;
     }
   }
-  const GUN_RANGE = 22, GUN_DAMAGE = 34;   // two or three rounds put a person down
-  function clearShot(p, o) { const n = Math.ceil(hyp(o.x - p.x, o.z - p.z)); for (let i = 1; i < n; i++) if (blocked(p.x + (o.x - p.x) * i / n, p.z + (o.z - p.z) * i / n, 0.1)) return false; return true; }
-  function fire(p, o) {
-    const d = hyp(o.x - p.x, o.z - p.z) || 1, nx = (o.x - p.x) / d, nz = (o.z - p.z) / d;
-    o.hp -= GUN_DAMAGE; o.lastHit = sim.time; sim.stats.shots++;
-    sim.events.push({ type: 'shot', fx: p.x + nx * 0.5, fy: p.y + 1.4, fz: p.z + nz * 0.5, x: o.x, y: o.y + 1.3, z: o.z });
-    if (o.hp <= 0) { knock(o, nx * 5, 1.8, nz * 5); knockedOut(o); } else { o.state = 'stagger'; o.t = 0; o.strike = null; o.push = { x: nx * 1.5, z: nz * 1.5 }; }
-    provoke(o);
+  const GUNS = { pistol: { range: 22, damage: 34, every: 0.45, recoil: 0.05 }, rifle: { range: 45, damage: 20, every: 0.12, recoil: 0.025 } };   // pistol: two or three rounds put a person down
+  function fire(P) {   // a straight ray along the aim: no lock-on, a miss is a miss, and every round kicks the aim
+    const G = GUNS[P.weapon], sh = Math.sin(P.aim), ch = Math.cos(P.aim);
+    let reach = G.range, hit = null;
+    for (let i = 1; i < reach; i++) if (blocked(P.x + sh * i, P.z + ch * i, 0.1)) reach = i;
+    for (const o of sim.peds) {
+      const dx = o.x - P.x, dz = o.z - P.z, along = dx * sh + dz * ch;
+      if (o.rag || o.state === 'driving' || along < 0.3 || along > reach || Math.abs(dx * ch - dz * sh) > 0.4) continue;
+      reach = along; hit = o;
+    }
+    sim.stats.shots++; P.gunCd = G.every; P.aim += (rnd() - 0.5) * 2 * G.recoil;
+    sim.events.push({ type: 'shot', fx: P.x + sh * 0.5, fy: P.y + 1.4, fz: P.z + ch * 0.5, x: P.x + sh * reach, y: P.y + 1.3, z: P.z + ch * reach });
+    if (!hit) return;
+    hit.hp -= G.damage; hit.lastHit = sim.time;
+    if (hit.hp <= 0) { knock(hit, sh * 5, 1.8, ch * 5); knockedOut(hit); } else { hit.state = 'stagger'; hit.t = 0; hit.strike = null; hit.push = { x: sh * 1.5, z: ch * 1.5 }; }
+    provoke(hit);
   }
   function knockedOut(o) { const loot = o.wallet; o.wallet = 0; sim.cash += loot; sim.stats.kos++; say(`knocked out ${o.id}, took $${loot}`); sim.events.push({ type: 'cash', amount: loot }); }
   /* Violence has witnesses: the victim and anyone tough nearby fight back, everyone else runs. */
@@ -384,203 +387,68 @@ export async function createSim(R, { seed = 7 } = {}) {
     if (p.strike && s.t >= (s.type === 'kick' ? 0.52 : 0.32)) p.strike = null;
   }
 
-  // ---- the player: human input or the AI's current action ------------------------------------------------
+  // ---- the player: one gamepad (sim.pad), written by the keyboard or by the AI's pilot -------------------
+  /* Nothing in here walks, drives, routes or aims for the player (Jonas 15:47: "totally unacceptable to have
+     autodrive ... it must be in native controls"). The sim reads stick, pedals, wheel and buttons, and that is all. */
   function resolve(name) {
-    if (name && typeof name === 'object' && isFinite(name.x) && isFinite(name.z)) return { kind: 'point', x: +name.x, z: +name.z };
     const key = String(name ?? '').trim().toLowerCase().replace(/\s+/g, '_');
     const car = sim.cars.find(c => c.id === key), ped = sim.peds.find(p => p.id === key), place = PLACES.find(p => p.name === key);
-    return car ? { kind: 'car', car } : ped ? { kind: 'ped', ped } : place ? { kind: 'place', place, x: place.x, z: place.z } : null;
-  }
-  const ACTIONS = ['walk_to', 'run_to', 'attack', 'shoot', 'enter_vehicle', 'exit_vehicle', 'drive_to', 'ram', 'flee', 'wait'];
-  sim.setAction = ({ action, target, speed }) => {
-    const P = sim.player, tgt = resolve(target), a = { name: action, target: tgt && (tgt.car?.id || tgt.ped?.id || tgt.place?.name) || null, tgt, speed: clamp(+speed || 50, 10, 140), status: 'running', t: 0, why: '' };
-    const fail = why => { a.status = 'failed'; a.why = why; };
-    if (!ACTIONS.includes(action)) fail(`unknown action, use one of ${ACTIONS.join(', ')}`);
-    else if (['walk_to', 'run_to', 'drive_to'].includes(action) && !tgt) fail('unknown target, use an id from cars, people or places');
-    else if ((action === 'attack' || action === 'shoot') && tgt?.kind !== 'ped') fail(`${action} needs a person id`);
-    else if (action === 'enter_vehicle' && tgt?.kind !== 'car') fail('enter_vehicle needs a car id');
-    else if (action === 'ram' && !(tgt?.kind === 'car' || tgt?.kind === 'ped')) fail('ram needs a car or person id');
-    else if ((action === 'drive_to' || action === 'ram') && !P.car) fail('you are on foot: enter a vehicle first');
-    else if (action === 'enter_vehicle' && P.car === tgt.car) { a.status = 'done'; }
-    P.path = null; P.foot = null;
-    sim.act = a;
-    return a;
-  };
-  const tpos = t => (t.kind === 'car' ? t.car : t.kind === 'ped' ? t.ped : t);
-
-  function footNav(P, x, z, speed) {   // straight when nothing is in the way, else to the last street corner in sight on the way (re-planned twice a second)
-    if (!P.foot || sim.time - P.foot.at > 0.5) {
-      let via = null;
-      if (!clearLine(P.x, P.z, x, z)) {
-        const seen = n => clearLine(P.x, P.z, NODES[n][0], NODES[n][1]), goalSeen = n => clearLine(x, z, NODES[n][0], NODES[n][1]);
-        const q = NODES.map((_, n) => n).filter(seen).map(n => [n]), done = new Set(q.map(r => r[0]));
-        while (q.length) { const r = q.shift(), n = r[r.length - 1]; if (goalSeen(n)) { via = NODES[r.filter(seen).pop()]; break; } for (const m of ADJ[n]) if (!done.has(m)) { done.add(m); q.push([...r, m]); } }
-      }
-      P.foot = { at: sim.time, via };
-    }
-    const v = P.foot.via;
-    return v ? (move(P, v[0], v[1], speed), hyp(x - P.x, z - P.z)) : move(P, x, z, speed);
-  }
-  function enterStep(P, c) {   // run to where the driver's door will be; a driver brakes for someone stepping up to the car
-    const d = door(c), dist = hyp(d.x - P.x, d.z - P.z), lead = c.brain && Math.abs(c.speed) > 3 ? Math.min(3, dist / 5.2) : 0;
-    if (dist < 12 && c.brain) c.yieldT = 1.2;
-    if (dist > 1.25 || Math.abs(c.speed) > 3) { footNav(P, d.x + c.vx * lead, d.z + c.vz * lead, 5.2); P.v = 5.2; return false; }
-    halt(P); P.state = 'entering'; P.t = 0; P.car = c; return true;
+    return car ? { kind: 'car', car } : ped ? { kind: 'ped', ped } : place ? { kind: 'place', place } : null;
   }
   function exitCar(P) {
     const c = P.car;
-    if (Math.abs(c.speed) > 3) return false;
-    unseat(P, c); c.brain = null; applyControls(c, { handbrake: true }); sim.drive = null;
-    return true;
+    if (Math.abs(c.speed) > 3) return;
+    unseat(P, c); c.brain = null; applyControls(c, { handbrake: true });
   }
-  function planRoute(c, goal) {   // lanes from where the car is to the goal's road point, never reversing at a node
-    if (hyp(goal.x - c.x, goal.z - c.z) < 14) return [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }];   // as good as there: no lanes (a car parked by the goal was sent round the block)
-    let best = null;
-    for (const [a, b] of [...EDGES, ...EDGES.map(e => [e[1], e[0]])]) {
-      const l = lane(a, b), k = clamp(((c.x - l.s.x) * l.dx + (c.z - l.s.z) * l.dz), 0, l.len), px = l.s.x + l.dx * k, pz = l.s.z + l.dz * k;
-      const score = hyp(c.x - px, c.z - pz) + (Math.sin(c.h) * l.dx + Math.cos(c.h) * l.dz < 0 ? 30 : 0);
-      if (!best || score < best.score) best = { l, k, score };
-    }
-    let ge = null;
-    for (const [u, v] of EDGES) {
-      const A = NODES[u], B = NODES[v], L = hyp(B[0] - A[0], B[1] - A[1]), k = clamp(((goal.x - A[0]) * (B[0] - A[0]) + (goal.z - A[1]) * (B[1] - A[1])) / L, 0, L), d = hyp(goal.x - A[0] - (B[0] - A[0]) * k / L, goal.z - A[1] - (B[1] - A[1]) * k / L);
-      if (!ge || d < ge.d) ge = { u, v, d };
-    }
-    const along = l => clamp((goal.x - l.s.x) * l.dx + (goal.z - l.s.z) * l.dz, 0, l.len), pt = (l, k) => ({ x: l.s.x + l.dx * k, z: l.s.z + l.dz * k });
-    const { l: L0, k: k0 } = best, path = [{ x: c.x, z: c.z }, pt(L0, Math.min(L0.len, k0 + 7))];
-    const same = (L0.a === ge.u && L0.b === ge.v) || (L0.a === ge.v && L0.b === ge.u);
-    if (same && along(L0) > k0 + 7) return [...path, pt(L0, along(L0))];
-    if (same) {   // the goal is behind on this very street: turn round rather than lap the block
-      const R = lane(L0.b, L0.a), kr = clamp((c.x - R.s.x) * R.dx + (c.z - R.s.z) * R.dz, 0, R.len);
-      if (along(R) > kr + 7) return [{ x: c.x, z: c.z }, pt(R, kr + 7), pt(R, along(R))];
-    }
-    const key = (a, b) => a * 8 + b, prev = new Map([[key(L0.a, L0.b), null]]), q = [[L0.a, L0.b]];
-    while (q.length) {
-      const [a, b] = q.shift();
-      for (const n of ADJ[b]) {
-        if (n === a || prev.has(key(b, n))) continue;
-        prev.set(key(b, n), [a, b]);
-        if ((b === ge.u && n === ge.v) || (b === ge.v && n === ge.u)) {
-          const hops = [[b, n]];
-          for (let p = prev.get(key(b, n)); p && prev.get(key(p[0], p[1])); p = prev.get(key(p[0], p[1]))) hops.unshift(p);
-          path.push(L0.e);
-          hops.forEach(([s, e], i) => { const l = lane(s, e); path.push(l.s, i === hops.length - 1 ? pt(l, along(l)) : l.e); });
-          return path;
-        }
-        q.push([b, n]);
-      }
-    }
-    return [...path, { x: goal.x, z: goal.z }];
-  }
-  function autoDrive(P, a, goal, direct) {
-    const c = P.car;
-    // a route is planned to where the goal was: a moving car or person gets a new one every 12 m it moves
-    if (!P.path || (!direct && (c.stuck > 6 || hyp(goal.x - P.goalAt.x, goal.z - P.goalAt.z) > 12))) { c.path = P.path = direct ? [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }] : planRoute(c, goal); P.goalAt = { x: goal.x, z: goal.z }; c.seg = 0; c.stuck = Math.min(c.stuck, 1.3); }
-    if (direct) { c.path[1].x = goal.x; c.path[1].z = goal.z; }
-    const f = follow(c, 5 + Math.abs(c.speed) * 0.4), plan = { speed: direct ? a.speed : Math.min(a.speed, 6 + f.left * 2.2), mode: a.name };
-    trackStuck(c, plan.speed);
-    const s = sensors(c, f, true);
-    if (direct && s.ahead && s.ahead.kind !== 'wall' && s.ahead.dist < 25) s.ahead = null;   // ramming: the thing ahead is the point
-    // held up behind something that will not move (a wreck, a jam): no queueing here, shove through for a few seconds
-    if (s.ahead && s.ahead.kind !== 'wall' && s.ahead.speed < 1 && c.stuck > 0.6) P.shove = 4;
-    if ((P.shove = (P.shove || 0) - DT) > 0 && s.ahead && s.ahead.kind !== 'wall') s.ahead = null;
-    sim.drive = { s, plan };
-    applyControls(c, sim.ext || control0(s, plan, c.mem));
-    return f.left;
-  }
-  function playerAI(P) {
-    const a = sim.act;
-    if (!a || a.status !== 'running') { P.car ? applyControls(P.car, { brake: 1 }) : halt(P); P.v = 0; sim.drive = null; return; }
-    a.t += DT;
-    const done = () => { a.status = 'done'; }, fail = why => { a.status = 'failed'; a.why = why; };
-    const onFoot = ['walk_to', 'run_to', 'attack', 'shoot', 'enter_vehicle', 'exit_vehicle'].includes(a.name);
-    if (P.car && onFoot) {   // asked for something on foot while driving: stop and get out first
-      if (a.name === 'enter_vehicle' && hyp(a.tgt.car.x - P.car.x, a.tgt.car.z - P.car.z) > 20) {   // swapping cars: drive up to the other one
-        autoDrive(P, a, a.tgt.car, false);
-        if (a.t > 90) fail('could not reach the car');
-        return;
-      }
-      applyControls(P.car, { brake: 1 }); sim.drive = null;
-      if (exitCar(P) && a.name === 'exit_vehicle') done();
-      return;
-    }
-    const T = a.tgt && tpos(a.tgt);
-    switch (a.name) {
-      case 'walk_to': case 'run_to': {
-        const sp = a.name === 'run_to' ? 5.2 : 2.3; P.v = sp;
-        if (footNav(P, T.x, T.z, sp) < (a.tgt.kind === 'point' || a.tgt.kind === 'place' ? 1.5 : 2.5)) done(); else if (a.t > 60) fail('took too long');
-        break;
-      }
-      case 'attack': {
-        const o = a.tgt.ped, d = hyp(o.x - P.x, o.z - P.z);
-        if (o.state === 'driving') return fail(`${o.id} is inside a car`);
-        if (o.rag) { halt(P); P.v = 0; return o.hp <= 0 ? done() : a.t > 30 ? fail('took too long') : undefined; }
-        if (a.t > 30) return fail('took too long');
-        if (d > 1.05) { footNav(P, o.x, o.z, 5.2); P.v = 5.2; } else { halt(P); face(P, o.x, o.z); P.v = 0; startStrike(P, o.state === 'stagger' || (a.n = (a.n || 0) + 1) % 3 === 0 ? 'kick' : 'punch'); }
-        break;
-      }
-      case 'shoot': {   // pistol, hitscan: close to range with a clear line, then a round every 0.45 s
-        const o = a.tgt.ped;
-        if (o.state === 'driving') return fail(`${o.id} is inside a car`);
-        if (o.rag) { halt(P); P.v = 0; return o.hp <= 0 ? done() : a.t > 30 ? fail('took too long') : undefined; }
-        if (a.t > 30) return fail('took too long');
-        if (hyp(o.x - P.x, o.z - P.z) > GUN_RANGE || !clearShot(P, o)) { footNav(P, o.x, o.z, 5.2); P.v = 5.2; break; }
-        halt(P); face(P, o.x, o.z); P.v = 0;
-        if ((a.cd = (a.cd || 0) - DT) <= 0) { a.cd = 0.45; fire(P, o); }
-        break;
-      }
-      case 'enter_vehicle':
-        if (a.tgt.car.brain && (a.chase = (a.chase || 0) + DT) > 25) return fail('could not catch the car: try a parked one or one coming towards you');
-        enterStep(P, a.tgt.car); break;
-      case 'exit_vehicle': done(); break;
-      case 'drive_to': {
-        const goal = a.tgt.kind === 'place' ? { x: a.tgt.place.road[0], z: a.tgt.place.road[1] } : T, left = autoDrive(P, a, goal, false);
-        if (left < 9 && Math.abs(P.car.speed) < 1.5) { applyControls(P.car, { brake: 1 }); done(); deliver(P.car, a.tgt); } else if (a.t > 120) fail('took too long');
-        break;
-      }
-      case 'ram': {
-        autoDrive(P, a, T, true);
-        if (hyp(T.x - P.car.x, T.z - P.car.z) < 5.5 && (a.tgt.kind === 'ped' ? a.tgt.ped.rag : sim.events.some(e => e.type === 'impact' && e.car === P.car))) done();
-        else if (a.t > 20) fail('could not reach it');
-        break;
-      }
-      case 'flee': {
-        const foes = sim.peds.filter(p => p.state === 'fight'), near = foes.sort((p, q) => hyp(p.x - P.x, p.z - P.z) - hyp(q.x - P.x, q.z - P.z))[0];
-        if (!near || hyp(near.x - P.x, near.z - P.z) > 32) { P.car ? applyControls(P.car, { brake: 1 }) : halt(P); return done(); }
-        const far = NODES.map(n => ({ x: n[0], z: n[1] })).sort((m, n) => hyp(n.x - near.x, n.z - near.z) - hyp(m.x - near.x, m.z - near.z))[0];
-        if (P.car) autoDrive(P, a, far, false); else { footNav(P, far.x, far.z, 5.2); P.v = 5.2; }
-        if (a.t > 40) fail('took too long');
-        break;
-      }
-      case 'wait': P.car ? applyControls(P.car, { brake: 1 }) : halt(P); P.v = 0; if (a.t > 2) done(); break;
-    }
-  }
-  function deliver(c, tgt) {
-    if (tgt.kind !== 'place' || tgt.place.name !== 'chop_shop' || c.stolen !== true) return;
+  function deliver(c) {
     const pay = Math.round(c.T.value * (1 - 0.7 * c.damage) / 10) * 10;
     sim.cash += pay; sim.stats.delivered++; say(`sold ${c.id} (${c.color} ${c.type}) at the chop shop for $${pay}`); sim.events.push({ type: 'cash', amount: pay });
-    unseat(sim.player, c); c.stolen = false; sim.drive = null;
+    unseat(sim.player, c); c.stolen = false;
     respawn(c);
   }
-  function playerHuman(P) {
-    const u = sim.human;
+  function playerPad(P) {
+    const u = sim.pad, enter = u.enter && !P.held;   // enter acts on the press, not while held
+    P.held = u.enter;
+    P.aim = wrap(P.aim + clamp(u.look || 0, -1, 1) * 3.5 * DT);
     if (P.car) {
-      if (u.enter) { u.enter = false; exitCar(P); return; }
+      if (enter) return exitCar(P);
       applyControls(P.car, u);
-      const tgt = PLACES[0];
-      if (P.car.stolen && hyp(P.car.x - tgt.road[0], P.car.z - tgt.road[1]) < 9 && Math.abs(P.car.speed) < 1.5) deliver(P.car, { kind: 'place', place: tgt });
+      const shop = PLACES[0].road;
+      if (P.car.stolen && hyp(P.car.x - shop[0], P.car.z - shop[1]) < 9 && Math.abs(P.car.speed) < 1.5) deliver(P.car);
       return;
     }
-    if (u.enter) { u.enter = false; const c = sim.cars.map(c => ({ c, d: hyp(door(c).x - P.x, door(c).z - P.z) })).sort((a, b) => a.d - b.d)[0]; P.entering = c && c.d < 7 ? c.c : null; }
-    const moving = hyp(u.mx, u.mz) > 0.1;
-    if (P.entering && !moving) { if (enterStep(P, P.entering)) P.entering = null; return; }
-    P.entering = null;
-    if (moving) { P.v = u.run ? 5.2 : 2.3; move(P, P.x + u.mx * 4, P.z + u.mz * 4, P.v); } else { halt(P); P.v = 0; }
-    if (u.punch) startStrike(P, 'punch'); else if (u.kick) startStrike(P, 'kick');
-    u.punch = u.kick = false;
+    if (enter) {   // the door within reach opens; a driver who sees a hand coming for the door stops
+      const near = sim.cars.map(c => ({ c, d: hyp(door(c).x - P.x, door(c).z - P.z) })).sort((a, b) => a.d - b.d)[0];
+      if (near.d < 1.9 && Math.abs(near.c.speed) < 3) { halt(P); P.state = 'entering'; P.t = 0; P.car = near.c; return; }
+      if (near.d < 5 && near.c.brain) near.c.yieldT = 2.5;
+    }
+    const tilt = hyp(u.mx, u.mz);   // a light tilt turns on the spot, a full one walks
+    if (tilt > 0.3) { P.v = u.run ? 5.2 : 2.3; move(P, P.x + u.mx * 4, P.z + u.mz * 4, P.v); } else { halt(P); P.v = 0; if (tilt > 0.02) face(P, P.x + u.mx, P.z + u.mz); }
+    if (u.jump && P.y - groundH(P.x, P.z) < 0.06 && !(P.air > 0)) { const v = P.body.linvel(); P.body.setLinvel({ x: v.x, y: 4.3, z: v.z }, true); P.air = 0.55; }
+    if (u.swap && !P.swapped) { P.weapon = P.weapon === 'pistol' ? 'rifle' : P.weapon ? null : 'pistol'; P.gunCd = 0.2; }
+    P.swapped = u.swap; P.gunCd -= DT;
+    if (u.shoot && P.weapon) { P.h = P.aim; if (P.gunCd <= 0) fire(P); }
+    else if (u.punch) startStrike(P, 'punch');
+    else if (u.kick) startStrike(P, 'kick');
   }
+  /* What the AI's pilot gets to look at 60 times a second: where the one thing the model named is (bearing and
+     distance, as on screen), three wall rays and what is in the lane ahead. No map and no route. */
+  const COMPASS = Object.fromEntries(DIRS.map((d, i) => [d.toLowerCase(), Math.atan2(Math.sin(i * Math.PI / 4), -Math.cos(i * Math.PI / 4))]));
+  const sight = (o, h, y, max) => world.castRay(new R.Ray({ x: o.x, y: o.y + y, z: o.z }, { x: Math.sin(h), y: 0, z: Math.cos(h) }), max, true, undefined, grp(0xffff, G_WORLD))?.timeOfImpact ?? max;
+  sim.sense = stick => {
+    const P = sim.player, c = P.state === 'driving' ? P.car : null, o = c || P, key = String(stick ?? '').toLowerCase(), t = resolve(key);
+    const ray = a => sight(o, o.h + a, c ? 0.2 : 1, 30);
+    const s = { driving: !!c, speed: c ? c.speed : P.v, h: o.h, aim: P.aim, rays: [ray(0.6), ray(0), ray(-0.6)], ahead: c ? ahead(c) : null, kind: null, want: null, dist: null };
+    if (key in COMPASS) { s.kind = 'compass'; s.want = COMPASS[key]; }
+    else if (t?.kind === 'car' && t.car === c) s.kind = 'own';
+    else if (t) {
+      const q = t.kind === 'ped' ? t.ped : t.kind === 'car' ? (c ? t.car : door(t.car)) : c ? { x: t.place.road[0], z: t.place.road[1] } : t.place;
+      s.kind = t.kind; s.want = Math.atan2(q.x - o.x, q.z - o.z); s.dist = hyp(q.x - o.x, q.z - o.z);
+    }
+    return s;
+  };
   function playerStep(P) {
-    P.t += DT; P.cd -= DT;
+    P.t += DT; P.cd -= DT; P.air -= DT;
     if (P.hp < 100 && sim.time - P.lastHit > 6 && !P.rag) P.hp = Math.min(100, P.hp + 2.5 * DT);
     switch (P.state) {
       case 'entering':
@@ -591,7 +459,6 @@ export async function createSim(R, { seed = 7 } = {}) {
           if (old) { unseat(old, c); const sh = Math.sin(c.h), ch = Math.cos(c.h); old.hp -= 8; knock(old, ch * 3.2, 1.6, -sh * 3.2); old.mood = old.tough ? 'fight' : 'flee'; provoke(old); }
           seat(P, c); c.brain = null; c.mem = {}; c.yieldT = 0; c.panic = 0;
           if (!c.stolen) { c.stolen = true; sim.stats.stolen++; say(old ? `pulled ${old.id} out and stole ${c.id} (${c.color} ${c.type})` : `stole parked ${c.id} (${c.color} ${c.type})`); sim.events.push({ type: 'steal', car: c }); }
-          if (sim.act?.name === 'enter_vehicle' && sim.act.status === 'running') sim.act.status = 'done';
         }
         return;
       case 'stagger':
@@ -606,19 +473,18 @@ export async function createSim(R, { seed = 7 } = {}) {
             sim.cash -= fine; sim.stats.knocked++; P.hp = 100; say(`you were knocked out and lost $${fine}`);
             P.body.setTranslation({ x: h.x + 1, y: groundH(h.x, h.z) + 0.05, z: h.z }, true); sim.events.push({ type: 'respawn' });
             for (const p of sim.peds) if (p.state === 'fight') { p.state = 'walk'; p.mood = null; p.wp = nearestWp(p); }
-            if (sim.act) { sim.act.status = 'failed'; sim.act.why = 'you were knocked out'; }
           }
         }
         return;
       case 'getup': halt(P); P.v = 0; if (P.t > 0.9) { P.state = 'idle'; P.t = 0; } return;
     }
-    sim.mode === 'ai' ? playerAI(P) : playerHuman(P);
+    playerPad(P);
   }
 
   // ---- population -----------------------------------------------------------------------------------------
   const wallet = n => n % 4 === 0 ? 500 + (n * 37 % 8) * 100 : 20 + (n * 37 % 12) * 10;   // every fourth person carries real money, so a fight can pay like a car
   const P0 = sim.player = makePed(-88, 30, true);
-  P0.h = Math.PI / 2;
+  P0.h = P0.aim = Math.PI / 2; P0.weapon = 'pistol'; P0.gunCd = 0;
   for (let i = 0; i < 16; i++) {
     const p = makePed(0, 0, false), L = LOOPS[p.loop], w = L[p.wp], n = L[(p.wp + 3) % 4], k = rnd();
     p.x = n[0] + (w[0] - n[0]) * k; p.z = n[1] + (w[1] - n[1]) * k; p.wp = p.dir > 0 ? p.wp : (p.wp + 3) % 4;
@@ -671,17 +537,18 @@ export async function createSim(R, { seed = 7 } = {}) {
     }
   };
 
-  /* The world as the model gets it: what is near, what it is doing, what just happened. Directions are compass
-     points matching the north-up map in its image. */
+  /* The world as the model gets it: what is near and what just happened. Directions are compass points matching
+     the north-up map in its image; "clear" = nothing between you and them (a shot or a straight walk gets there). */
   sim.describe = () => {
-    const P = sim.player, a = sim.act, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });
+    const P = sim.player, c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });
     const by = (list, n) => list.map(o => ({ o, d: hyp(o.x - P.x, o.z - P.z) })).sort((p, q) => p.d - q.d).slice(0, n).map(e => e.o);
     return {
-      t: Math.round(sim.time), cash: sim.cash, health: Math.round(Math.max(0, P.hp)), state: P.rag ? 'knocked down' : P.car && P.state === 'driving' ? 'driving' : 'on foot',
-      car: P.car && P.state === 'driving' ? { id: P.car.id, type: P.car.type, kmh: Math.round(P.car.speed * 3.6), damage: Math.round(P.car.damage * 100), stolen: !!P.car.stolen } : null,
-      doing: a ? { action: a.name, target: a.target, status: a.status, ...(a.why && { problem: a.why }), secs: Math.round(a.t) } : null,
-      cars: by(sim.cars.filter(c => c !== P.car), 7).map(c => ({ id: c.id, type: c.type, color: c.color, ...rel(c), state: c.damage >= 1 ? 'wrecked' : c.driver ? 'driving' : 'parked', value: Math.round(c.T.value * (1 - 0.7 * c.damage)) })),
-      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
+      t: Math.round(sim.time), cash: sim.cash, health: Math.round(Math.max(0, P.hp)), state: P.rag ? 'knocked down' : c ? 'driving' : 'on foot',
+      facing: compass(Math.sin((c || P).h), Math.cos((c || P).h)), weapon: P.weapon || 'fists',
+      open: Object.fromEntries(['N', 'E', 'S', 'W'].map(k => [k, Math.round(sight(c || P, COMPASS[k.toLowerCase()], c ? 0.2 : 1, 80))])),
+      car: c ? { id: c.id, type: c.type, kmh: Math.round(c.speed * 3.6), damage: Math.round(c.damage * 100), stolen: !!c.stolen } : null,
+      cars: by(sim.cars.filter(o => o !== c), 7).map(o => ({ id: o.id, type: o.type, color: o.color, ...rel(o), state: o.damage >= 1 ? 'wrecked' : o.driver ? 'driving' : 'parked', value: Math.round(o.T.value * (1 - 0.7 * o.damage)) })),
+      people: by(sim.peds.filter(p => p.state !== 'driving'), 7).map(p => ({ id: p.id, ...rel(p), clear: clearLine(P.x, P.z, p.x, p.z), cash: p.wallet, state: p.rag ? (p.hp <= 0 ? 'knocked out' : 'down') : p.state === 'fight' ? 'attacking you' : p.state === 'flee' ? 'running away' : 'walking' })),
       places: PLACES.map(p => ({ name: p.name, ...rel(p) })),
       events: sim.feed.slice(-4).map(f => f.text),
     };

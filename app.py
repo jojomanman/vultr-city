@@ -1,9 +1,9 @@
 """Vultr City backend: the only place the Vultr key exists; the city itself runs in each viewer's browser.
 
 About every 1.5 s a browser in "the model plays" mode sends the frame it just rendered plus the game
-state; this process calls the vision model and returns its decision (goal + one action). Every decision
+state; this process calls the vision model and returns its intent (motive, goal, stick, speed, one button). Every intent
 is kept in SQLite (runs/city.db, 7 days) so the model's behaviour can be studied afterwards.
-The page is public while the key is not, so spend is bounded here: 2 decisions/s per session, 4/s per
+The page is public while the key is not, so spend is bounded here: 2 intents/s per session, 4/s per
 IP, 15 minutes of AI per session and a daily call cap; past any of them the browser falls back to a
 labelled script.
 
@@ -46,9 +46,9 @@ daily = {"day": "", "calls": 0}
 upstream = asyncio.Semaphore(12)
 RUNS.mkdir(exist_ok=True)
 db = sqlite3.connect(RUNS / "city.db", check_same_thread=False, isolation_level=None)
-db.execute("""CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, session TEXT, model TEXT, created REAL,
-  game_t INT, cash INT, state TEXT, doing TEXT, goal TEXT, action TEXT, target TEXT, why TEXT, ttft_ms INT, total_ms INT)""")
-db.execute("DELETE FROM decisions WHERE created < ?", (time.time() - KEEP_DAYS * 86400,))
+db.execute("""CREATE TABLE IF NOT EXISTS intents (id INTEGER PRIMARY KEY, session TEXT, model TEXT, created REAL,
+  game_t INT, cash INT, state TEXT, motive TEXT, goal TEXT, stick TEXT, speed TEXT, press TEXT, why TEXT, ttft_ms INT, total_ms INT)""")
+db.execute("DELETE FROM intents WHERE created < ?", (time.time() - KEEP_DAYS * 86400,))
 
 
 def _ip(request):
@@ -120,13 +120,12 @@ async def decide(request: Request):
         else:
             raise HTTPException(502, "model call failed")
     s["calls"] += 1
-    doing = state.get("doing") if isinstance(state.get("doing"), dict) else {}
-    db.execute("INSERT INTO decisions (session, model, created, game_t, cash, state, doing, goal, action, target, why, ttft_ms, total_ms)"
-               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    db.execute("INSERT INTO intents (session, model, created, game_t, cash, state, motive, goal, stick, speed, press, why, ttft_ms, total_ms)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (sid, m, now, int(state.get("t") or 0) if isinstance(state.get("t"), (int, float)) else 0,
                 int(state.get("cash") or 0) if isinstance(state.get("cash"), (int, float)) else 0, str(state.get("state"))[:20],
-                json.dumps(doing)[:200], d["goal"], d["action"], d["target"], d["why"], ttft, total))
-    return {"decision": d, "ttft_ms": ttft, "total_ms": total, "model": m}
+                d["motive"], d["goal"], d["stick"], str(d["speed"]), d["press"], d["why"], ttft, total))
+    return {"intent": d, "ttft_ms": ttft, "total_ms": total, "model": m}
 
 
 @app.get("/api/models")

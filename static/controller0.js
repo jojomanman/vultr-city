@@ -1,6 +1,5 @@
-/* The built-in 60 Hz driving controller (v0).
-   Three users, hence one self-contained function: traffic and the default autopilot import it,
-   and the server hands this exact text to the model as the code to improve (api/controller). */
+/* The 60 Hz lane-following controller of the traffic cars (the city's own drivers).
+   The player never uses it: a human or the model's pilot (pilot.js) writes the gamepad instead. */
 export function control(s, plan, mem) {
   if (mem.rev > 0) {
     mem.rev -= 1 / 60;

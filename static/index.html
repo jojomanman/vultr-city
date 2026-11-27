@@ -27,7 +27,8 @@
   #seen { width: 100%; border-radius: 8px; display: block; margin: 4px 0 10px; background: #000; aspect-ratio: 600 / 216; }
   #goal { font-size: 16px; font-weight: 700; margin: 2px 0 8px; min-height: 22px; }
   #act { font: 600 13px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cyan); } #why { color: var(--dim); min-height: 18px; }
-  #status { margin: 6px 0 10px; } .ok { color: #7dffa8; } .bad { color: #ff7a6a; } .run { color: #ffd166; }
+  #motive { color: var(--pink); font-weight: 600; margin: 2px 0 8px; min-height: 18px; }
+  #pad { font: 12px ui-monospace, "SF Mono", Menlo, monospace; color: #ffd166; margin: 2px 0 10px; white-space: pre; min-height: 17px; } .bad { color: #ff7a6a; }
   ul { list-style: none; margin: 4px 0 10px; padding: 0; } li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
   #log li { font: 11px ui-monospace, "SF Mono", Menlo, monospace; } #log li:first-child, #feed li:first-child { color: var(--ink); }
   #bar { left: 18px; bottom: 18px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
@@ -56,25 +57,28 @@
   <div id="lat">waiting for the first decision</div>
   <div class="label">What the model sees, every decision</div>
   <img id="seen" alt="The frame and map sent to the model">
+  <div class="label">Its motive</div>
+  <div id="motive"></div>
   <div class="label">Its goal</div>
   <div id="goal"></div>
-  <div class="label">Its decision</div>
+  <div class="label">Its intent, about every 1.5 s</div>
   <div><span id="act"></span></div>
   <div id="why"></div>
-  <div id="status"></div>
-  <div class="label hide-s">Last decisions</div>
+  <div class="label">Gamepad, 60 times a second</div>
+  <div id="pad"></div>
+  <div class="label hide-s">Last intents</div>
   <ul id="log"></ul>
   <div class="label hide-s">What happened</div>
   <ul id="feed"></ul>
 </div>
 
 <div class="card" id="bar">
-  <button id="mode">Drive yourself</button>
+  <button id="mode">Play yourself</button>
   <select id="model" title="Model that plays"></select>
   <select id="quality" title="Graphics quality"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select>
   <span id="fps"></span>
 </div>
-<div class="card" id="keys"><b>WASD</b> move or drive · <b>Shift</b> run · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Space</b> handbrake · drag to look · sell stolen cars at the Chop shop</div>
+<div class="card" id="keys"><b>WASD</b> move, throttle, brake, steer · <b>Shift</b> run · <b>Space</b> jump or handbrake · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Q</b> swap weapon · <b>L</b> shoot · drag to aim · sell stolen cars at the Chop shop</div>
 
 <script type="module" src="main.js"></script>
 </body>

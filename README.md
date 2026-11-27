@@ -1,21 +1,24 @@
 # Vultr City
 
 Our own open-world crime sandbox in the browser (three.js + Rapier physics): one neon coast block at dusk
-where you walk, fight people, pull drivers out of cars, steal them and drive. By default a vision model on
-Vultr Serverless Inference plays it: about every 1.5 s it gets the frame and the game state and decides for
-itself what to do next; the panel shows what it sees, its goal, its decision and the latency.
-"Drive yourself" hands the controls to you.
+where you walk, fight and shoot people, pull drivers out of cars, steal them and drive. By default a vision model
+on Vultr Serverless Inference plays it as a cartoon villain with its own motive; the panel shows what it sees, its
+motive, goal, intent, the live gamepad values and the latency. "Play yourself" hands the same gamepad to you.
 
-- `static/sim.js`: the whole game without rendering (physics, cars, people, fights, the action executor); runs in node.
-- `static/controller0.js`: the 60 Hz driving controller the executor uses between model decisions.
+- `static/sim.js`: the whole game without rendering (physics, cars, people, fights, guns, the one gamepad `sim.pad`); runs in node.
+- `static/pilot.js`: the fast half of the AI player: intent in, gamepad values out, 60 times a second.
+- `static/controller0.js`: lane following for the traffic cars (the city's own drivers, never the player).
 - `static/world.js`, `actors.js`, `gfx.js`: the city, the cars and people, the renderer and effects.
-- `static/main.js`, `index.html`: loop, input, HUD, the model's decision loop.
+- `static/main.js`, `index.html`: loop, keyboard, HUD, the model's intent loop.
 - `app.py`, `driver.py`: backend that holds the Vultr key, calls the model and bounds the spend.
 
-Who does what: the model chooses a goal and one action (`walk_to`, `run_to`, `attack`, `enter_vehicle`, `exit_vehicle`,
-`drive_to`, `ram`, `flee`, `wait`) with a target id; the executor in `sim.js` carries it out (routes, fights, pulls the
-driver out, swaps cars, shoves past wrecks, sells at the chop shop) and `controller0.js` steers at 60 Hz.
-`sim.ext` is the slot for a learned fine controller in its place.
+Who does what (Jonas 27 Nov: no autodrive, native controls only): about every 1.5 s the model answers with an intent
+`{motive, goal, stick, speed, press, why}`: `stick` is a car, person or place id (straight at it) or a compass point,
+`speed` is km/h in a car or walk/run on foot, `press` is one button (`punch`, `kick`, `shoot`, `jump`, `enter_exit`,
+`handbrake`, `swap`). `pilot.js` holds that intent on the pad (throttle, brake, steer, move stick, aim stick, buttons).
+It has no map, no route and no aim lock: it sees the bearing of the one thing the model named, three wall rays and its
+own speed, and a bullet is a straight ray along the aim with recoil. Which street to take is the model's call
+(`open` metres to N/E/S/W and the map image are what it gets). `GAINS` in `pilot.js` are the tuning numbers.
 
 Run: `.venv/bin/python app.py` (127.0.0.1:8620, `CITY_HOST`/`CITY_PORT`), live as `vultr-city.service` behind Funnel `/city`.
 Install or redeploy on a fresh VM, as root from this directory: `VULTR_INFERENCE_KEY=... sh install.sh`
