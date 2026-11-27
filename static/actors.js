@@ -279,6 +279,7 @@ function casting(p, me) {
   return { body, tone: r() < 0.5 ? 0 : 1, hair: pick(CAST[body]), tint: pick(HAIR_TINT), top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), sleeves: r() < 0.5, size: 0.95 + 0.08 * r() };
 }
 
+const IDLE = { sit: 'Sitting_Idle_Loop', chat: 'Idle_Talking_Loop', call: 'Idle_Talking_Loop' };
 function pedView(p, scene, me = false) {
   const look = casting(p, me), K = kit[look.body], model = skeletonClone(K.scene), mixer = new THREE.AnimationMixer(model);
   look.skin = K.skins[look.tone];
@@ -291,7 +292,7 @@ function pedView(p, scene, me = false) {
     else if (o.userData.brows) o.material = hairMat;
   });
   const root = new THREE.Group(), s = look.size;
-  model.scale.setScalar(s); root.add(model); scene.add(root);
+  model.scale.set(s * (p.heavy ? 1.28 : 1), s, s * (p.heavy ? 1.22 : 1)); root.add(model); scene.add(root);   // heavy: a wider build on the same rig
   const hand = model.getObjectByName('hand_r'), act = {};
   for (const c of K.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, lx = p.x, lz = p.z, sp = 0, aimW = 0;
@@ -332,7 +333,7 @@ function pedView(p, scene, me = false) {
       else if (p.state === 'entering') play('Interact', 1, '', 0.6);
       else if (p.weapon && !moving) play('Pistol_Aim_Neutral');
       else if (p.state === 'fight' && !moving) play('Punch_Enter', 1);
-      else if (!moving) play('Idle_Loop');
+      else if (!moving) play(IDLE[p.state] || 'Idle_Loop');
       else if (sp < 3) play('Walk_Loop' + legs).timeScale = clamp(sp / 1.4, 0.6, 1.6);
       else play((sp < 5.5 ? 'Jog_Fwd_Loop' : 'Sprint_Loop') + legs).timeScale = clamp(sp / (sp < 5.5 ? 3.6 : 6.5), 0.7, 1.4);
       if (!p.strike) lastStrike = null;

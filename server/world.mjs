@@ -1,8 +1,8 @@
 // The one shared city: the same sim.js the browser runs, stepped here at 60 Hz with every visitor as a player. app.py owns the
 // sockets and feeds this process one JSON message per line on stdin ({t:'join',id,name} {t:'leave',id} {t:'pad',id,name,pad}).
 // It prints lines for app.py to pass on: 30 times a second a snapshot (sim.snapshot's bytes as base64: the one line a slow
-// socket may skip), and as JSON, which every socket must get, {t:'roster'} when someone joins or leaves (who has which
-// slot, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. Nobody in the city = no
+// socket may skip), and as JSON, which every socket must get, {t:'roster'} when someone joins, leaves or hands the pad to their model (who has
+// which slot, who is a model, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. Nobody in the city = no
 // stepping. No sockets here: no npm dependency, and a crash of the world cannot take the web server with it (app.py restarts it).
 //   node server/world.mjs            the world, on stdin/stdout
 //   node server/world.mjs load 50    50 random players for 60 s of game time, flat out: tick cost, snapshot size, memory
@@ -26,6 +26,7 @@ function on(m) {
   if (!q) return;
   seen.set(q.id, sim.time);
   if (m.t === 'leave') { sim.leave(q.id); seen.delete(q.id); roster = true; }
+  if (m.t === 'pad' && !m.ai !== !q.ai) { q.ai = !!m.ai; roster = true; }   // the model took this pad, or gave it back: the count everyone shows changes
   if (m.t === 'pad' && m.pad && typeof m.pad === 'object') for (const k in q.pad) if (typeof m.pad[k] === typeof q.pad[k]) q.pad[k] = typeof m.pad[k] === 'number' ? Math.max(-1, Math.min(1, m.pad[k])) : m.pad[k];
 }
 /* One 60 Hz step; every second one returns what to send: { text: JSON lines for everyone, snap: the snapshot's bytes }. */
@@ -34,7 +35,7 @@ function tick() {
   if (++n % SNAP_EVERY) return null;
   for (const [id, t] of seen) if (sim.time - t > IDLE_S) { sim.leave(id); seen.delete(id); roster = true; }   // a socket that died without a leave
   const text = [];
-  if (roster) text.push(JSON.stringify({ t: 'roster', players: sim.players.map(q => [q.slot, q.id, q.name]), gone: sim.props.flatMap((p, i) => p.gone ? [i] : []) }));
+  if (roster) text.push(JSON.stringify({ t: 'roster', players: sim.players.map(q => [q.slot, q.id, q.name, +!!q.ai]), gone: sim.props.flatMap((p, i) => p.gone ? [i] : []) }));
   if (events.length) text.push(JSON.stringify({ t: 'ev', e: events }));
   const snap = sim.snapshot(roster || n % FULL_EVERY === 0);
   events = []; roster = false;

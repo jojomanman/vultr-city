@@ -98,6 +98,8 @@ export function buildMap(seed = 7) {
   for (const [x, z] of [[30, -20], [31, -20.6], [30.5, -20.1], [58, 5], [59, 5.7], [20, 25], [45, -8], [60, -10], [48, -64], [49, -64.7], [57, -62], [58, -62.7], [10, 58], [-50, 58], [70, 58], [71, 58.8], [-20, 58.5]]) props.push({ kind: 'crate', x, z });
   for (let x = -70; x <= -14; x += 4) if (Math.abs(x + 42) > 4) for (const z of [-35.6, 35.6]) props.push({ kind: 'fence', x: x + 2, z, tx: 1, tz: 0 });
   lamps.forEach((l, i) => { if (i % 3 === 0 && props.filter(p => p.kind === 'hydrant').length < 8) props.push({ kind: 'hydrant', x: l.x + Math.cos(l.h) * 2.5, z: l.z - Math.sin(l.h) * 2.5 }); });
+  // plaza benches, h = the way a sitter faces: four round the fountain, two on the kiosk side
+  for (const [x, z, h] of [[42, -7.5, 0], [42, 7.5, Math.PI], [34.5, 0, Math.PI / 2], [49.5, 0, -Math.PI / 2], [28, -12, Math.PI / 2], [28, 12, Math.PI / 2]]) props.push({ kind: 'bench', x, z, h, tx: Math.cos(h), tz: -Math.sin(h) });
   return { buildings, lamps, palms, trees: trees.filter(t => Math.abs(t.x + 42) > 3 || Math.abs(t.z) > 3), park, plaza, props, fountain: { x: 42, z: 0, r: 3 } };
 }
 
@@ -284,6 +286,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const p = { id: isPlayer ? id : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,
       tough: rnd() < 0.3, seed: Math.floor(rnd() * 1e6), strike: null, cd: 0, mood: null, rag: null, car: null, push: null, lastHit: -99,
       loop: Math.floor(rnd() * 3), wp: 0, home: 'walk', role: 'route', fear: null, wary: null, until: 0, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 2.4, pace: 1.15 + rnd() * 0.5 };
+    /* Traits from the seed, so every client draws the same person: heavy (wider, slower), really angry (only among the tough),
+       and about half of the rest phone the police once they are safe. */
+    Object.assign(p, { heavy: !isPlayer && p.seed % 5 === 0, angry: p.tough && p.seed % 3 === 0, caller: !p.tough && p.seed % 4 < 2, called: -99, shout: -99 });
     return p;
   }
   function move(p, tx, tz, speed) {
@@ -341,7 +346,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       sim.events.push({ type: 'hit', kick, x: o.x - nx * 0.25, y: o.y + (kick ? 1.0 : 1.5), z: o.z - nz * 0.25 });
       if (o.hp <= 0 || (kick && (o.state === 'stagger' || o.hp < 35))) {
         knock(o, nx * (kick ? 4.5 : 3.2), 2.2, nz * (kick ? 4.5 : 3.2));
-        if (o.hp <= 0) att.isPlayer ? knockedOut(o, att) : say(`${att.id} knocked you out`);
+        if (o.hp <= 0) att.isPlayer ? knockedOut(o, att) : say(`${att.id} knocked ${o.isPlayer ? 'you' : o.id} out`);
       } else { o.state = 'stagger'; o.t = 0; o.strike = null; o.push = { x: nx * (kick ? 3.4 : 2.2), z: nz * (kick ? 3.4 : 2.2) }; }
       if (att.isPlayer) provoke(o);
       return;
@@ -453,27 +458,53 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
   }
   function pedBrain(p) {
-    const P = nearP(p), dP = hyp(P.x - p.x, P.z - p.z);
+    const P = nearP(p), dP = hyp(P.x - p.x, P.z - p.z), armed = P.weapon && P.state !== 'driving' && dP < 5;
     p.t += DT; p.cd -= DT;
+    if (p.bench && p.state !== 'sit') p.bench = p.bench.by = null;   // anything that ends sitting or queueing frees the seat or the place in line
+    if (p.state !== 'queue' && sim.queue.includes(p)) sim.queue.splice(sim.queue.indexOf(p), 1);
     switch (p.state) {
       case 'walk': case 'jog': {
         if (p.wary && wary(p)) break;
-        if (p.state === 'walk' && p.role === 'shopper' && p.t > p.until && lookAtShop(p)) break;
-        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; break; }
+        if (p.state === 'walk' && p.t > p.until && (p.role === 'shopper' && lookAtShop(p) || p.role === 'sitter' && takeBench(p) || p.role === 'diner' && joinQueue(p))) break;
+        if (p.state === 'jog' && p.t > p.until) { p.state = 'walk'; p.t = 0; }   // only the late run, and only until they have caught up
+        if (p.angry && P.state !== 'driving' && !P.rag && dP < 4) {   // the really angry shout at whoever comes close and swing at anyone who stays
+          if (sim.time - p.shout > 8) { p.shout = sim.time; say(`${p.id} shouts at ${P.name || P.id}`); sim.events.push({ type: 'shout', by: p.id, x: p.x, z: p.z }); }
+          if (dP < 2) { p.state = p.mood = 'fight'; p.t = 0; break; }
+        } else if (armed) { p.state = 'back'; p.t = 0; break; }
         const L = LOOPS[p.loop], w = L[p.wp], c = [(L[0][0] + L[2][0]) / 2, (L[0][1] + L[2][1]) / 2], o = p.off * (p.loop === 2 ? -1 : 1);
         let tx = w[0] + Math.sign(w[0] - c[0]) * o, tz = w[1] + Math.sign(w[1] - c[1]) * o;
         for (const k of sim.downed) { const d = hyp(p.x - k.x, p.z - k.z); if (d < 4) { tx = p.x + (p.x - k.x) / (d || 1) * 3; tz = p.z + (p.z - k.z) / (d || 1) * 3; } }   // keep clear of someone lying there
-        if (move(p, tx, tz, p.pace) < 1) p.wp = (p.wp + p.dir + 4) % 4;
-        p.v = p.pace; break;
+        const pace = p.state === 'jog' ? Math.max(p.pace, 3.2) : Math.min(p.pace, p.heavy ? 1.2 : 1.7);
+        if (move(p, tx, tz, pace) < 1) p.wp = (p.wp + p.dir + 4) % 4;
+        p.v = pace; break;
+      }
+      case 'sit': {   // walk to the seat, then sit facing out until the time is up
+        const b = p.bench, fx = Math.sin(b.h), fz = Math.cos(b.h), rx = p.x - b.x, rz = p.z - b.z, side = rx * fz - rz * fx;
+        const behind = rx * fx + rz * fz < 0.15 && Math.abs(side) < 1.4, k = Math.sign(side) || 1;   // people pass through a bench: walk round its end
+        const d = behind ? 1 + move(p, b.x + fz * k * 1.5 + fx * 0.6, b.z - fx * k * 1.5 + fz * 0.6, 1.3) : move(p, b.x + fx * 0.3, b.z + fz * 0.3, 1.3);
+        if (armed) { p.state = 'back'; p.t = 0; break; }
+        if (b.gone) { leave(p, 30); break; }
+        if (d > 0.25) { p.v = 1.3; break; }
+        halt(p); p.h = b.h; p.v = 0;
+        if (p.t > p.until) leave(p, 30);
+        break;
+      }
+      case 'queue': {   // shuffle up to your place in line; the one at the counter is served for 4 to 8 s
+        const k = sim.queue.indexOf(p), [sx, sz] = QUEUE[k], d = move(p, sx, sz, 1.2);
+        if (armed) { p.state = 'back'; p.t = 0; break; }
+        if (d > 0.3) { p.v = 1.2; p.served = 0; break; }
+        halt(p); p.v = 0; face(p, k ? sx : sx + 2, k ? QUEUE[k - 1][1] : sz);
+        if (!k && (p.served += DT) > 4 + p.seed % 5) leave(p, 60);
+        break;
       }
       case 'shop':   // standing at a window, looking in
         halt(p); face(p, p.look.x, p.look.z); p.v = 0;
-        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; }
+        if (armed) { p.state = 'back'; p.t = 0; }
         else if (p.t > p.until) { p.state = 'walk'; p.t = 0; p.until = 20; }   // not the same window again for 20 s
         break;
       case 'chat': {
         if (p.wary && wary(p)) break;
-        if (P.weapon && P.state !== 'driving' && dP < 5) { p.state = 'back'; p.t = 0; break; }
+        if (armed) { p.state = 'back'; p.t = 0; break; }
         const m = p.mate, d = move(p, p.spot.x, p.spot.z, 1.2);
         if (d < 0.3) { halt(p); p.v = 0; face(p, m.x, m.z); } else p.v = 1.2;
         break;
@@ -487,14 +518,22 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       case 'flee': {
         const F = p.fear || P; let ax = p.x - F.x, az = p.z - F.z; const d = hyp(ax, az) || 1; ax /= d; az /= d;
         if (blocked(p.x + ax * 2.5, p.z + az * 2.5)) [ax, az] = blocked(p.x - az * 2.5, p.z + ax * 2.5) ? [az, -ax] : [-az, ax];   // slide along the wall
-        move(p, p.x + ax * 5, p.z + az * 5, 4.4); p.v = 4.4;
+        move(p, p.x + ax * 5, p.z + az * 5, p.heavy ? 3.2 : 4.4); p.v = p.heavy ? 3.2 : 4.4;
+        if (p.caller && p.t > 3 && sim.time - p.called > 30 && hyp(p.x - F.x, p.z - F.z) > 15) { p.state = 'call'; p.t = 0; p.called = sim.time; break; }
         if (p.t > 7 && hyp(p.x - F.x, p.z - F.z) > 25 || p.t > 14) calm(p);
         break;
       }
-      case 'fight':
-        if (P.state === 'driving' || P.rag || p.hp < 22 || p.t > 25 || dP > 30) { if (p.hp < 22) { p.state = 'flee'; p.t = 0; p.fear = null; } else calm(p); break; }
-        if (dP > 1.05) { move(p, P.x, P.z, 3.5); p.v = 3.5; } else { halt(p); face(p, P.x, P.z); p.v = 0; if (p.cd <= 0) { startStrike(p, rnd() < 0.72 ? 'punch' : 'kick'); p.cd += 0.4 + rnd() * 0.6; } }
+      case 'call':   // far enough away: stop and phone the police; the call goes out after 4 s, someone close makes them run on
+        halt(p); p.v = 0; face(p, P.x, P.z);
+        if (dP < 8) { p.state = 'flee'; p.t = 0; }
+        else if (p.t > 4) { sim.events.push({ type: 'cops_called', by: p.id, x: p.x, z: p.z, player: P.id }); say(`${p.id} called the cops`); calm(p); }
         break;
+      case 'fight': {   // against the player, or against p.foe in a street fight between two people
+        const F = p.foe || P, dF = hyp(F.x - p.x, F.z - p.z);
+        if (F.state === 'driving' || F.rag || p.foe && p.foe.state === 'flee' && dF > 6 || p.hp < 22 || p.t > 25 || dF > 30) { if (p.hp < 22) { p.state = 'flee'; p.t = 0; p.fear = p.foe; p.foe = null; } else calm(p); break; }
+        if (dF > 1.05) { move(p, F.x, F.z, 3.5); p.v = 3.5; } else { halt(p); face(p, F.x, F.z); p.v = 0; if (p.cd <= 0) { startStrike(p, rnd() < 0.72 ? 'punch' : 'kick'); p.cd += 0.4 + rnd() * 0.6; } }
+        break;
+      }
       case 'stagger':
         p.body.setLinvel({ x: p.push.x * (1 - p.t / 0.4), y: 0, z: p.push.z * (1 - p.t / 0.4) }, true); p.v = 0;
         if (p.t > 0.4) { p.state = p.mood || p.home; p.t = 0; }
@@ -506,12 +545,36 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
   }
   const nearestWp = p => { const L = LOOPS[p.loop]; let b = 0; L.forEach((w, i) => { if (hyp(w[0] - p.x, w[1] - p.z) < hyp(L[b][0] - p.x, L[b][1] - p.z)) b = i; }); return b; };
-  const STATE_WORDS = { jog: 'jogging', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you' };
-  const CALM = new Set(['walk', 'jog', 'shop', 'chat']);
+  const STATE_WORDS = { jog: 'hurrying', shop: 'looking at a shopfront', chat: 'talking to someone', back: 'backing away from you', call: 'calling the cops', sit: 'sitting on a bench', queue: 'queueing at the noodle bar' };
+  const CALM = new Set(['walk', 'jog', 'shop', 'chat', 'sit', 'queue']);
+  const QUEUE = [[10.6, 4], [10.6, 5.1], [10.6, 6.2], [10.6, 7.3]];   // the noodle bar counter, then the line along the kiosk wall
+  /* A sitter takes the nearest free bench, a diner the noodle-bar line (four at most); both walk on for a while after. */
+  function takeBench(p) {
+    const b = sim.benches.filter(b => !b.by && !b.gone).sort((a, b) => hyp(a.x - p.x, a.z - p.z) - hyp(b.x - p.x, b.z - p.z))[0];
+    if (!b || hyp(b.x - p.x, b.z - p.z) > 50) { p.t = 0; p.until = 15; return false; }
+    b.by = p; p.bench = b; p.state = 'sit'; p.t = 0; p.until = 30 + p.seed % 30; return true;
+  }
+  function joinQueue(p) {
+    if (sim.queue.length >= QUEUE.length) { p.t = 0; p.until = 20; return false; }
+    sim.queue.push(p); p.state = 'queue'; p.t = 0; p.served = 0; return true;
+  }
+  /* Things happen without the player: now and then a really angry person picks a fight with someone walking past. */
+  let nextBrawl = 40;
+  function brawl() {
+    if (sim.time < nextBrawl) return;
+    nextBrawl = sim.time + 1;   // look again in a second until a pair is found
+    const calmNow = p => p.state === 'walk' && !p.rag, a = sim.peds.find(p => p.angry && calmNow(p));
+    const b = a && sim.peds.find(q => q !== a && calmNow(q) && hyp(q.x - a.x, q.z - a.z) < 6);
+    if (!b) return;
+    fightEach(a, b); nextBrawl = sim.time + 60 + rnd() * 30;
+    say(`${a.id} starts a fight with ${b.id}`); sim.events.push({ type: 'brawl', a: a.id, b: b.id, x: a.x, z: a.z });
+  }
+  function fightEach(a, b) { for (const [p, q] of [[a, b], [b, a]]) Object.assign(p, { state: 'fight', mood: 'fight', foe: q, t: 0 }); }
+  function leave(p, walkFor) { p.state = 'walk'; p.t = 0; p.until = walkFor + p.seed % 30; p.wp = nearestWp(p); }
   /* Back to what this person does: a talker returns to the spot only if it is still in the park or plaza and near
      (a straight walk across the road to it would go through buildings); anyone else rejoins their loop. */
   function calm(p) {
-    p.state = p.home; p.mood = null; p.fear = null; p.t = 0; p.wp = nearestWp(p);
+    p.state = p.home; p.mood = null; p.fear = null; p.foe = null; p.t = 0; p.v = 0; p.wp = nearestWp(p);
     if (p.home === 'chat' && hyp(p.x - p.spot.x, p.z - p.spot.z) > 20) p.spot = { x: p.x, z: p.z };
   }
   function wary(p) {   // a tough person turns toward a bang instead of running; true while they do
@@ -655,9 +718,12 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const open = (x, z) => map.trees.every(t => hyp(t.x - x, t.z - z) > 2) && hyp(x - map.fountain.x, z - map.fountain.z) > 5;
   let spot;
   for (let i = 0; i < 30; i++) {
-    const p = makePed(0, 0, false), talker = i < 6, kind = p.seed % 3;   // 3 talking pairs; the rest by seed: route walkers, shoppers, joggers
-    if (!talker && kind === 2) { p.role = 'jogger'; p.home = p.state = 'jog'; p.loop = p.seed % 2; p.pace = 3.2 + rnd() * 0.8; }
-    else if (!talker && kind === 1) p.role = 'shopper';
+    /* 3 talking pairs; the rest by seed: route walkers, shoppers, sitters and diners on the plaza, and a few who are late and
+       run until they catch up (Jonas 27 Nov: "goofy that all the AI npcs always run"). */
+    const p = makePed(0, 0, false), talker = i < 6, kind = talker ? -1 : p.seed % 6;
+    if (kind === 2) { p.role = 'late'; p.state = 'jog'; p.loop = p.seed % 2; p.pace = 3.2 + rnd() * 0.6; p.until = 20 + p.seed % 25; }
+    else if (kind === 1 || kind === 5) p.role = 'shopper';
+    else if (kind === 3 || kind === 4) { p.role = kind === 3 ? 'sitter' : 'diner'; p.loop = 1; p.until = 5 + p.seed % 20; }
     const L = LOOPS[p.loop], w = L[p.wp], n = L[(p.wp + 3) % 4], k = rnd();
     p.x = n[0] + (w[0] - n[0]) * k; p.z = n[1] + (w[1] - n[1]) * k; p.wp = p.dir > 0 ? p.wp : (p.wp + 3) % 4;
     if (talker) {
@@ -692,15 +758,18 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   /* Props are real bodies where they must be (crates, poles, planks, shards), static colliders where they only
      stand (fence, hydrant, lamp), and plain proximity tests where they cannot block anything (glass). Debris is
      capped and expires, so a street of wreckage stays cheap; sleeping bodies cost nothing. */
-  const MAX_DEBRIS = 60, REACH = { glass: 0.8, crate: 0.6, fence: 1.6, lamp: 0.5, hydrant: 0.5 };
-  const MIN_KMH = { glass: 3, crate: 5, fence: 5, lamp: 9, hydrant: 5 };   // m/s a car needs to break it
-  const DENT = { glass: 0.01, crate: 0.03, fence: 0.04, lamp: 0.12, hydrant: 0.06 };
-  sim.debris = []; sim.pickups = [];
+  const MAX_DEBRIS = 60, REACH = { glass: 0.8, crate: 0.6, fence: 1.6, lamp: 0.5, hydrant: 0.5, bench: 0.9 };
+  const MIN_KMH = { glass: 3, crate: 5, fence: 5, lamp: 9, hydrant: 5, bench: 4 };   // m/s a car needs to break it
+  const DENT = { glass: 0.01, crate: 0.03, fence: 0.04, lamp: 0.12, hydrant: 0.06, bench: 0.03 };
+  sim.debris = []; sim.pickups = []; sim.queue = [];
   sim.props = [...map.props, ...map.lamps.map(l => ({ kind: 'lamp', x: l.x, z: l.z, lamp: l }))].map((p, i) => ({ ...p, id: p.kind + i, gone: false, jet: 0 }));
+  sim.benches = sim.props.filter(p => p.kind === 'bench');
   const solid = (p, desc) => { p.col = world.createCollider(desc.setFriction(0.5).setCollisionGroups(grp(G_WORLD, 0xffff))); };
   for (const p of sim.props) {
     if (p.kind === 'fence') solid(p, R.ColliderDesc.cuboid(2, 0.55, 0.06).setTranslation(p.x, CURB + 0.55, p.z));
     else if (p.kind === 'hydrant') solid(p, R.ColliderDesc.cylinder(0.4, 0.2).setTranslation(p.x, CURB + 0.4, p.z));
+    else if (p.kind === 'bench')   // cars and bodies hit a bench, people pass through it, so a sitter can sit on it
+      p.col = world.createCollider(R.ColliderDesc.cuboid(0.9, 0.25, 0.3).setTranslation(p.x, CURB + 0.25, p.z).setRotation(yawQuat(p.h)).setCollisionGroups(grp(G_WORLD, G_CAR | G_RAG)));
     else if (p.kind === 'crate') {
       p.body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p.x, groundH(p.x, p.z) + 0.46, p.z).setAngularDamping(1.5));
       world.createCollider(R.ColliderDesc.cuboid(0.45, 0.45, 0.45).setMass(15).setFriction(0.7).setCollisionGroups(grp(G_RAG, G_WORLD | G_CAR)), p.body);
@@ -726,7 +795,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       const t = p.body.translation(); world.removeRigidBody(p.body);
       burst('plank', t.x, t.y, t.z, 4, 0.8, ix, iz, 20);
       const kind = LOOT[Math.floor(rnd() * LOOT.length)]; sim.pickups.push({ id: p.id, kind, x: t.x, z: t.z, ttl: 60 });
-    } else if (p.kind === 'fence') { world.removeCollider(p.col, true); burst('plank', p.x, 0.7, p.z, 3, 3, ix, iz, 20); }
+    } else if (p.kind === 'fence' || p.kind === 'bench') { world.removeCollider(p.col, true); burst('plank', p.x, 0.7, p.z, 3, p.kind === 'bench' ? 1.6 : 3, ix, iz, 20); }
     else if (p.kind === 'lamp') {
       world.removeCollider(p.lamp.col, true); p.lamp.dead = true;
       const d = hyp(ix, iz) || 1; debris('pole', p.x, CURB + 2.6, p.z, 0.08, 2.6, 0.08, { x: ix / d * 2, y: 1, z: iz / d * 2 }, 40);
@@ -798,6 +867,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   // ---- one 60 Hz tick ---------------------------------------------------------------------------------------
   sim.step = () => {
     sim.time += DT; sim.events.length = 0;
+    brawl();
     for (const p of sim.peds) if (p.state !== 'driving') pedBrain(p);
     for (const P of sim.players) playerStep(P);
     for (const p of everyone()) strikes(p);
@@ -841,7 +911,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
      Delta: a person, car or barrel whose record equals the one last sent is left out; `full` (once a second and
      whenever someone joins) sends all, so a client that missed snapshots is whole again within a second.
      A mirror never steps: apply() keeps the last two samples of everything, blend() writes the pose between them. */
-  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering'], WEAPONS = [null, 'pistol', 'rifle'], STRIKES = [null, 'punch', 'kick'];
+  const STATES = ['idle', 'walk', 'jog', 'shop', 'chat', 'back', 'flee', 'fight', 'stagger', 'down', 'getup', 'driving', 'entering', 'sit', 'queue', 'call'], WEAPONS = [null, 'pistol', 'rifle'], STRIKES = [null, 'punch', 'kick'];
   const wire = new DataView(new ArrayBuffer(8192)), bytes = new Uint8Array(wire.buffer), keys = new Map(), cm = v => clamp(Math.round(v * 100), -32768, 32767), ang = a => Math.round(wrap(a) / Math.PI * 127);
   sim.snapshot = full => {
     let o = 9;
@@ -925,7 +995,29 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       events: sim.feed.slice(-4).map(f => f.text),
     };
   };
+  /* NPC brains on the player AI stack (one batched planner call for many people): sim.crowd() is the table it reads, one
+     line per person on foot; sim.order(id, act, target) turns its one-word answer into the same behaviours the scripted roles
+     use, so a late or missing answer just leaves the scripted role running. */
+  sim.crowd = () => sim.peds.filter(p => p.state !== 'driving').map(p => {
+    const P = nearP(p), d = Math.round(hyp(P.x - p.x, P.z - p.z));
+    return `${p.id} ${p.role} ${p.rag ? 'down' : p.state} at ${Math.round(p.x)},${Math.round(p.z)} hp ${Math.round(p.hp)}${p.tough ? ' tough' : ''} | ${P.id || '-'} ${d} m ${P.weapon || 'unarmed'}${P.state === 'driving' ? ' driving' : ''}`;
+  }).join('\n');
+  const ORDERS = {
+    walk: p => { if (p.state !== 'walk') leave(p, 30); },
+    hurry: p => { p.state = 'jog'; p.t = 0; p.until = 20; },
+    sit: p => p.state === 'sit' || takeBench(p),
+    queue: p => p.state === 'queue' || joinQueue(p),
+    flee: (p, F) => { p.state = 'flee'; p.t = 0; p.fear = F; },
+    fight: (p, F) => F.isPlayer || F === NOBODY ? Object.assign(p, { state: 'fight', foe: null, t: 0 }) : fightEach(p, F),
+  };
+  sim.order = (id, act, target) => {   // target: a player id, or for fight a person's id
+    const p = sim.peds.find(q => q.id === id && q.state !== 'driving' && !q.rag);
+    if (!p || !ORDERS[act]) return false;
+    ORDERS[act](p, sim.players.find(q => q.id === target) || sim.peds.find(q => q.id === target && q !== p && q.state !== 'driving') || nearP(p));
+    return true;
+  };
   sim.say = say;
+  sim.resolve = resolve; sim.clearLine = clearLine;   // ego.js: route and target for the AI's map and state line
   for (const c of sim.cars) readCar(c);
   return sim;
 }
