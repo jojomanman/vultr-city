@@ -3,7 +3,8 @@
 // 20 times a second it prints one {t:'snap',...} line that app.py sends to everyone. No sockets here: no npm dependency,
 // and a crash of the world cannot take the web server with it (app.py restarts it).
 //   node server/world.mjs            the world, on stdin/stdout
-//   node server/world.mjs load 50    50 random players for 60 s of game time: tick cost, snapshot size, memory
+//   node server/world.mjs load 50    50 random players for 60 s of game time, flat out: tick cost, snapshot size, memory
+//   node server/world.mjs load 50 10 the same in real time for 10 minutes, one line a minute with tick rate and CPU
 import { createInterface } from 'node:readline';
 import RAPIER from '../static/vendor/rapier.es.js';
 import { createSim, mulberry } from '../static/sim.js';
@@ -31,20 +32,26 @@ function tick() {
   return snap;
 }
 
+const pace = step => { let due = performance.now(); setInterval(() => { for (let k = 0; performance.now() >= due && k < 4; k++, due += TICK) step(); if (performance.now() - due > 250) due = performance.now(); }, 4); };
+
 if (process.argv[2] === 'load') {
-  const N = +process.argv[3] || 50, rnd = mulberry(3), cost = [], t0 = performance.now(); let bytes = 0, snaps = 0;
+  const N = +process.argv[3] || 50, mins = +process.argv[4] || 0, rnd = mulberry(3); let cost = [], bytes = 0, snaps = 0, f = 0, t0 = performance.now(), cpu = process.cpuUsage(), min = 0;
   for (let i = 0; i < N; i++) on({ t: 'join', id: 'p' + i, name: 'p' + i });
-  for (let f = 0; f < 60 * 60; f++) {
-    if (f % 20 === 0) for (let i = 0; i < N; i++) on({ t: 'pad', id: 'p' + i, pad: { mx: rnd() * 2 - 1, mz: rnd() * 2 - 1, run: rnd() < 0.5, look: rnd() * 2 - 1, punch: rnd() < 0.1, shoot: rnd() < 0.2, enter: rnd() < 0.03, throttle: rnd(), steer: rnd() * 2 - 1, throw: rnd() < 0.01 } });
+  const frame = () => {
+    if (f++ % 20 === 0) for (let i = 0; i < N; i++) on({ t: 'pad', id: 'p' + i, pad: { mx: rnd() * 2 - 1, mz: rnd() * 2 - 1, run: rnd() < 0.5, look: rnd() * 2 - 1, punch: rnd() < 0.1, shoot: rnd() < 0.2, enter: rnd() < 0.03, throttle: rnd(), steer: rnd() * 2 - 1, throw: rnd() < 0.01 } });
     const a = performance.now(), s = tick(); cost.push(performance.now() - a);
     if (s) { bytes += s.length; snaps++; }
-  }
-  cost.sort((a, b) => a - b);
-  const ms = q => +cost[Math.floor(cost.length * q)].toFixed(2);
-  console.log(JSON.stringify({ players: sim.players.length, peds: sim.peds.length, cars: sim.cars.length, driving: sim.players.filter(p => p.state === 'driving').length, tick_ms: { p50: ms(0.5), p95: ms(0.95), p99: ms(0.99), max: ms(0.9999) },
-    budget_ms: +TICK.toFixed(2), realtime_x: +(60000 / (performance.now() - t0)).toFixed(1), snap_kb: +(bytes / snaps / 1024).toFixed(1), out_mbit_at_20hz: +(bytes / snaps * 20 * N * 8 / 1e6).toFixed(1), rss_mb: Math.round(process.memoryUsage().rss / 2 ** 20) }));
+  };
+  const report = () => {
+    const wall = performance.now() - t0, used = process.cpuUsage(cpu), ms = q => +cost.sort((a, b) => a - b)[Math.floor(cost.length * q)].toFixed(2);
+    console.log(JSON.stringify({ ...(mins ? { minute: ++min } : {}), players: sim.players.length, peds: sim.peds.length, cars: sim.cars.length, driving: sim.players.filter(p => p.state === 'driving').length,
+      tick_ms: { p50: ms(0.5), p95: ms(0.95), p99: ms(0.99), max: ms(0.9999) }, budget_ms: +TICK.toFixed(2), ticks_per_s: +(cost.length / wall * 1000).toFixed(1), cpu_pct: Math.round((used.user + used.system) / 10 / wall),
+      snap_kb: +(bytes / snaps / 1024).toFixed(1), out_mbit_at_20hz: +(bytes / snaps * 20 * N * 8 / 1e6).toFixed(1), rss_mb: Math.round(process.memoryUsage().rss / 2 ** 20) }));
+    cost = []; bytes = snaps = 0; t0 = performance.now(); cpu = process.cpuUsage();
+    if (min >= mins) process.exit(0);
+  };
+  if (mins) { pace(frame); setInterval(report, 60000); } else { for (let i = 0; i < 3600; i++) frame(); report(); }
 } else {
   createInterface({ input: process.stdin }).on('line', l => { try { on(JSON.parse(l)); } catch { /* a bad line is dropped, the world goes on */ } }).on('close', () => process.exit(0));
-  let due = performance.now();
-  setInterval(() => { for (let k = 0; performance.now() >= due && k < 4; k++, due += TICK) { const s = tick(); if (s) process.stdout.write(s + '\n'); } if (performance.now() - due > 250) due = performance.now(); }, 4);
+  pace(() => { const s = tick(); if (s) process.stdout.write(s + '\n'); });
 }
