@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -124,6 +125,17 @@ ok("read_inputs: on foot, signed bars around 5, POWER 0..1, action letter", driv
 ok("read_inputs: in a car, BRAKE and HANDBRAKE unsigned", driver.read_inputs("19990x", True) == {"bars": [-1.0, 1.0, 1.0, 1.0, 0.0], "use": "exit", "raw": "19990x"})
 ok("read_inputs: a car letter on foot -> error", _raises(driver.read_inputs, "55550x", False))
 ok("read_inputs: prose -> error", _raises(driver.read_inputs, "go left", False))
+behind = "foot, fists in hand | free 18 6 7 | v 0.0 | turning no | ok | route behind left 150 deg, 24 m, not closing | turn_needed_deg -150 | go there"
+o = dict(re.findall(r"(\d{5}[a-z]) off (\d+) deg", driver.options(behind, False)))
+ok("options: with the route behind, turning round in place ends nearest its direction, running ahead does not", int(o["55150n"]) < int(o["95150n"]) and int(o["55150n"]) <= 50, o)
+ok("options: a door in reach offers the enter button", "55559e" in driver.options(behind.replace("go there", "get in: door in reach"), False))
+ok("options: no route or a broken line -> none, the line goes as it is", driver.options("foot | route none | turn_needed_deg 0 | go there", False) == "" and driver.ask("junk", False) == "junk")
+ok("options: in a car, stop only when the plan says arrived", "59500n" not in driver.options(behind.replace("foot, fists in hand", "car"), True)
+   and "59500n" in driver.options(behind.replace("foot, fists in hand", "car").replace("go there", "arrived, stop"), True))
+ok("parse_crowd: known people and acts only, one order each, a target only for flee and fight",
+   driver.parse_crowd("ped1 flee b1\nped1 sit\n- ped2 sit ped9\nped3 dance\nped99 walk\nPED4 Fight ped2\nsure, here you go", {"ped1", "ped2", "ped3", "ped4"})
+   == [("ped1", "flee", "b1"), ("ped2", "sit", None), ("ped4", "fight", "ped2")])
+ok("parse_crowd: prose or nothing -> no orders", driver.parse_crowd("Nobody needs to change.", {"ped1"}) == [] and driver.parse_crowd("", {"ped1"}) == [])
 
 
 class _Conn:   # stands in for llama-server's kept-alive connection
@@ -147,7 +159,7 @@ got = real_jev(line, False)
 m = _Conn.sent[0]["messages"]
 ok("jev: one six-token grammar call, constant rules and examples first, the state line last",
    got["raw"] == "95750n" and len(_Conn.sent) == 1 and _Conn.sent[0]["grammar"] == driver.GRAMMAR[False] and _Conn.sent[0]["max_tokens"] == 6
-   and m[0]["content"] == driver.CONTROL_SYSTEM[False] and m[-1]["content"] == line and len(m) == 2 + 2 * len(driver.SHOTS[False]), _Conn.sent)
+   and m[0]["content"] == driver.CONTROL_SYSTEM[False] and m[-1]["content"] == driver.ask(line, False) and len(m) == 2 + 2 * len(driver.SHOTS[False]), _Conn.sent)
 driver.http.client.HTTPConnection = real_conn
 ok("no movement verbs or compass targets in what the planner may return", not any(w in driver.DECIDE_SYSTEM.split("Reply with")[1] for w in ('"NE"', "walk", "drive ", "aim at")))
 

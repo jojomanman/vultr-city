@@ -10,6 +10,7 @@ Plan and decide stream so the time to first token can be shown next to the total
 """
 import http.client
 import json
+import math
 import os
 import re
 import threading
@@ -43,12 +44,12 @@ Stay with the active step until it is done. The text under "Now, in your own fra
 verdict is about the active step: "doing" while it is under way, "done" when it is complete, "failed" when it cannot work (blocked, stuck, target gone, knocked out). The controller is told the target's distance and bearing, nothing else about it; a target with a larger dist than your weapon "reach" cannot be hit."""
 
 CONTROL_SYSTEM = {False: """You hold the gamepad of a game character on foot. For each state line answer exactly six characters: five digits for the analog controls MOVE STRAFE TURN PITCH POWER, then the action letter. Nothing else.
-MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
+MOVE 1-9: 5 stand, 9 full speed forward, 7 walk, 6 too little to move, 1 full back. STRAFE 1-9: 5 none, 9 right, 1 left. TURN 1-9 turns you and your aim: 5 hold when ahead; slightly right 6, right 7, hard right 8, behind right 9; slightly left 4, left 3, hard left 2, behind left 1. PITCH 1-9: 5 hold, above 5 raises the aim, one step per 3 degrees of el. POWER 0-9: how hard the action is pressed (fire rate, hit strength), 0 without an action.
 Letters: n none, f fire, p punch, k kick, e enter car, g grenade, s swap weapon, j jump.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. A route behind you: whatever the plan wants, stand (MOVE 5) and turn round first (TURN 1 when turn_needed_deg is below -100, 9 when above 100), walk once it is in front; hard left or right: slow (MOVE 6) while you turn. Last comes what the plan wants and whether it can be done now.""",
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then back off and strafe to the freer side. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. A route behind you: whatever the plan wants, stand (MOVE 5) and turn round first (TURN 1 when turn_needed_deg is below -100, 9 when above 100), walk once it is in front; hard left or right: walk (MOVE 7) while you turn. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters.""",
                   True: """You hold the gamepad of a car. For each state line answer exactly six characters: five digits for the analog controls THROTTLE BRAKE STEER HANDBRAKE POWER, then the action letter. Nothing else.
 THROTTLE 1-9: 5 coast, 9 full, 1 full reverse. BRAKE 0-9. STEER 1-9: 5 straight, above 5 right, about one step per 12 degrees of the route. HANDBRAKE 0-9. POWER 0-9: 9 with an action, else 0. Letters: n none, x get out.
-The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. Last comes what the plan wants and whether it can be done now."""}
+The line: "free" open metres ahead, left, right; "v" speed m/s; "turning" your turn rate now; "STUCK n s" seconds without progress: then reverse and steer the other way. "LOOP": you went back and forth, keep to the route. "route" is the next point of the way to the target (around buildings): side, distance, whether you are closing. "turn_needed_deg": how far to turn to face it, minus = to the left. Last comes what the plan wants and whether it can be done now. Then "options": inputs you could give and where each leaves you after 1 s held (degrees off the route's direction, metres nearer or farther), predicted by the game; answer the one that gets you there, or your own six characters."""}
 # Worked examples (test/jev_bench.py shots), sent as earlier turns of the chat: a 4B decision model copies a pattern far better than it follows prose.
 # The fourteen on-foot lines with a route behind or hard to a side and no action in reach are picked by hand from the same policy: the random
 # draw had none and flash walked on in circles. Each plan ending has both sides: flash copies the side of the example whose ending matches.
@@ -86,8 +87,8 @@ foot, rifle in hand | free 21 4 7 | v 2.3 | turning no | ok | route behind right
 foot, pistol in hand | free 10 8 8 | v 0.0 | turning no | ok | route behind left 162 deg, 38 m, not closing | turn_needed_deg -162 | grenade: not in range > 55150n
 foot, pistol in hand | free 6 11 5 | v 2.3 | turning no | ok | route behind right 127 deg, 20 m, not closing | turn_needed_deg 127 | shoot: no clear shot > 55950n
 foot, rifle in hand | free 14 6 9 | v 5.2 | turning no | ok | route behind left 109 deg, 52 m, not closing | turn_needed_deg -109 | shoot: no clear shot > 55150n
-foot, fists in hand | free 15 8 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | turn_needed_deg -78 | go there > 65250n
-foot, pistol in hand | free 7 4 11 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | turn_needed_deg 64 | go there > 65850n
+foot, fists in hand | free 15 8 5 | v 2.3 | turning no | ok | route hard left 78 deg, 30 m, not closing | turn_needed_deg -78 | go there > 75250n
+foot, pistol in hand | free 7 4 11 | v 2.3 | turning no | ok | route hard right 64 deg, 12 m, closing | turn_needed_deg 64 | go there > 75850n
 foot, fists in hand | free 10 6 9 | v 2.3 | turning no | ok | route right 33 deg, 3 m, closing | turn_needed_deg 33 | go there > 85750n
 foot, rifle in hand | free 26 7 6 | v 5.2 | turning no | ok | route left 31 deg, 48 m, closing | turn_needed_deg -31 | go there > 85350n
 foot, rifle in hand | free 19 3 7 | v 5.2 | turning no | ok | route ahead, 36 m, closing | turn_needed_deg 0 | hit: not in reach > 95550n
@@ -110,6 +111,63 @@ USES = {False: {"n": "none", "f": "fire", "p": "punch", "k": "kick", "e": "enter
 # GBNF for llama-server: the reply can only be the six characters, so an answer costs six tokens.
 GRAMMAR = {False: 'root ::= [1-9] [1-9] [1-9] [1-9] [0-9] [nfpkegsj]', True: 'root ::= [1-9] [0-9] [1-9] [0-9] [0-9] [nx]'}
 SIGNED = {False: (True, True, True, True, False), True: (True, False, True, False, False)}
+
+
+# The pad as the game reads it (static/sim.js, main.js press()): TURN 9 = 100 deg/s; a stick tilt over 0.3 walks at 2.3 m/s,
+# MOVE 9 runs at 5.2; a car's yaw rate is speed / wheelbase x steer. Only for predicting what an input does, never to pick one.
+TURN_DEG_S, WALK, RUN, CAR_WB, CAR_STEER, CAR_ACC, CAR_BRAKE = 100, 2.3, 5.2, 2.7, 0.6, 4.0, 8.0
+
+
+def _ahead(code, driving, b, d, v, t=1.0, n=10):
+    """Where `code` held for t s leaves the route point that is d m away at bearing b (deg, + = right): (deg off, m nearer)."""
+    x, y, h, dt = d * math.sin(math.radians(b)), d * math.cos(math.radians(b)), 0.0, t / n
+    for _ in range(n):
+        if driving:
+            v = max(-4.0, v + ((int(code[0]) - 5) / 4 * CAR_ACC - int(code[1]) / 9 * CAR_BRAKE * (1 if v > 0 else -1 if v < 0 else 0)) * dt)
+            h += v / CAR_WB * math.tan((int(code[2]) - 5) / 4 * CAR_STEER) * dt
+            fw, rt = v, 0.0
+        else:
+            h += (int(code[2]) - 5) / 4 * math.radians(TURN_DEG_S) * dt
+            a, s = (int(code[0]) - 5) / 4, (int(code[1]) - 5) / 4
+            speed = (RUN if a > 0.75 else WALK) if math.hypot(a, s) > 0.3 else 0.0
+            m = math.hypot(a, s) or 1
+            fw, rt = speed * a / m, speed * s / m
+        x -= (math.sin(h) * fw + math.cos(h) * rt) * dt
+        y -= (math.cos(h) * fw - math.sin(h) * rt) * dt
+    off = math.degrees(math.atan2(math.sin(math.atan2(x, y) - h), math.cos(math.atan2(x, y) - h)))
+    return round(off), round(d - math.hypot(x, y), 1)
+
+
+# The plan endings that a button does now, and that button's input (on foot; TURN keeps facing the target while it hits).
+ACTS = {"door in reach": "55559e", "hit: in reach": "55{t}58{hit}", "clear shot, target ahead": "55559f", "grenade: in range": "55559g",
+        "no gun in hand": "55559s", "get out: stopped": "59509x"}
+
+
+def options(line, driving):
+    """A few candidate inputs for this state line with what each does over the next second, predicted from the pad's rates:
+    "options: 95450n off 3 deg, 4.1 m nearer; ...". Flash answered full ahead with the route behind (it circles) and stood still
+    with it ahead; seeing the outcome of each input lets it choose by result. Which one, or another, stays the model's answer."""
+    f = dict(re.findall(r"(free|v|turn_needed_deg) (-?[\d.]+)", line))
+    d = re.search(r"route [^|]*?(\d+) m", line)
+    if "turn_needed_deg" not in f or not d:
+        return ""
+    b, d, v, want = int(f["turn_needed_deg"]), int(d.group(1)), float(f.get("v", 0)), line.rsplit(" | ", 1)[-1]
+    left, right = (int(x) for x in re.search(r"free \d+ (\d+) (\d+)", line).groups())
+    k = lambda deg: 5 + (1 if deg > 0 else -1) * (0 if abs(deg) < 3 else 1 if abs(deg) < 10 else 2 if abs(deg) < 40 else 3 if abs(deg) < 90 else 4)
+    if driving:
+        steer = 5 + max(-4, min(4, round(b / 12)))
+        codes = [f"90{steer}00n", f"60{steer}00n"] + ([f"10{10 - steer}00n"] if "STUCK" in line else []) + (["59500n"] if re.search("arrived|get out", want) else [])
+    else:
+        codes = [f"95{k(b)}50n", f"75{k(b)}50n", f"55{1 if b < 0 else 9}50n"] + ([f"3{1 if left > right else 9}{k(b)}50n"] if "STUCK" in line else []) + (["55550n"] if "arrived" in want else [])
+    out = [f"{c} off {abs(off)} deg, {abs(near)} m {'nearer' if near >= 0 else 'farther'}" for c in dict.fromkeys(codes) for off, near in [_ahead(c, driving, b, d, v)]]
+    act = ACTS.get(next((w for w in ACTS if w in want), None), "")
+    return "options: " + "; ".join(out + ([f"{act.format(t=k(b), hit='p' if abs(b) < 20 else 'k')} {want.split(':')[0]}"] if act else []))
+
+
+def ask(line, driving):
+    """The controller's question: the browser's state line and the options for it."""
+    o = options(line, driving)
+    return f"{line} | {o}" if o else line
 
 
 def read_inputs(text, driving):
@@ -168,6 +226,29 @@ def decide(model, frame_b64, state, goal, steps, active, ego="", effort="none", 
     return parse_decide(text), ttft, total
 
 
+CROWD_SYSTEM = """You are the minds of the bystanders in an open-world crime sandbox video game: a neon coast city at dusk. Each line is one person on foot: id, everyday role, what they do now, position, health, then the nearest player (a human or a model, maybe a crook), its distance and weapon. Recent events come last.
+Decide what each person does next, like a real person would: most keep to their day; gunfire, blasts, a drawn gun close by or a beating sends them away; a tough one may stand up to an unarmed player who comes close; nobody walks toward a gun.
+Reply with one line per person whose behaviour should change, nothing else: "<id> <act>" with act one of walk, hurry, sit, queue, flee, fight; add a third word for flee and fight: the id of who they run from or go for. Leave out everyone who should carry on as they are. No line at all is a fine answer when nothing happened."""
+CROWD_ACTS = ("walk", "hurry", "sit", "queue", "flee", "fight")
+
+
+def crowd(model, lines, events, effort="none", timeout=8):
+    """The bystanders' next acts for one batch of sim.crowd() lines: [(id, act, target or None)], one call for all of them.
+    Returns (orders, ttft, total) like plan(); lines that are not a known person and act are dropped, never guessed."""
+    ids = {x.split(" ", 1)[0] for x in lines}
+    text, ttft, total = _chat(model, CROWD_SYSTEM, None, "\n".join(lines) + "\nEvents: " + ("; ".join(events) or "none"), effort, 12 * len(lines), timeout, stream=False)
+    return parse_crowd(text, ids), ttft, total
+
+
+def parse_crowd(text, ids):
+    orders = []
+    for m in re.finditer(r"^\W*([a-z_0-9]{1,24})[ \t]+(walk|hurry|sit|queue|flee|fight)\b(?:[ \t]+([a-z_0-9-]{1,40}))?", text, re.M | re.I):
+        who, act, target = m.group(1).lower(), m.group(2).lower(), m.group(3)
+        if who in ids and who not in (o[0] for o in orders):
+            orders.append((who, act, target if act in ("flee", "fight") else None))
+    return orders
+
+
 def _clean(text, n):
     return re.sub(r"\s+", " ", str(text)).replace("—", ", ").strip()[:n]
 
@@ -204,9 +285,9 @@ _jev = threading.local()   # one kept-alive connection per worker thread: a new 
 def jev(line, driving, timeout=3):
     """The inputs from the Jev model on llama-server: no image, one state line in, six grammar-constrained tokens out.
     Rules and examples never change, so each slot keeps them in its KV cache and evaluates only the last line."""
-    turns = [m for q, a in SHOTS[driving] for m in ({"role": "user", "content": q}, {"role": "assistant", "content": a})]
+    turns = [m for q, a in SHOTS[driving] for m in ({"role": "user", "content": ask(q, driving)}, {"role": "assistant", "content": a})]
     body = json.dumps({"max_tokens": 6, "temperature": 0, "grammar": GRAMMAR[driving], "cache_prompt": True, "chat_template_kwargs": {"enable_thinking": False},
-                       "messages": [{"role": "system", "content": CONTROL_SYSTEM[driving]}, *turns, {"role": "user", "content": line}]})
+                       "messages": [{"role": "system", "content": CONTROL_SYSTEM[driving]}, *turns, {"role": "user", "content": ask(line, driving)}]})
     for fresh in (False, True):
         if fresh or not hasattr(_jev, "c"):
             u = urllib.parse.urlsplit(JEV_URL)
@@ -227,6 +308,6 @@ def jev(line, driving, timeout=3):
 
 def flash(model, line, driving, effort="none", timeout=6):
     """The same question answered by a Vultr model: the fallback when Jev is offline. Returns (inputs, ttft, total) like plan()."""
-    system = CONTROL_SYSTEM[driving] + "\nExamples:\n" + "\n".join(f"{q}\n{a}" for q, a in SHOTS[driving])
-    text, ttft, total = _chat(model, system, None, line, effort, 12, timeout, stream=False)
+    system = CONTROL_SYSTEM[driving] + "\nExamples:\n" + "\n".join(f"{ask(q, driving)}\n{a}" for q, a in SHOTS[driving])
+    text, ttft, total = _chat(model, system, None, ask(line, driving), effort, 12, timeout, stream=False)
     return read_inputs(text, driving), ttft, total

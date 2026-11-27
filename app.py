@@ -54,6 +54,7 @@ daily = {"day": "", "calls": 0}
 upstream = asyncio.Semaphore(12)
 players = {}        # id -> {"name", "ip", "stamps", "snap", "text", "fresh"}: everyone with an open socket to the shared city
 world = {"proc": None}
+crowd_log = []      # the last 20 bystander batches: size and the orders the model gave (GET /health shows the newest)
 RUNS.mkdir(exist_ok=True)
 db = sqlite3.connect(RUNS / "city.db", check_same_thread=False, isolation_level=None)
 db.execute("""CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY, session TEXT, model TEXT, created REAL, game_t INT, cash INT,
@@ -217,6 +218,23 @@ def _tell(msg):
         proc.stdin.write((json.dumps(msg) + "\n").encode())
 
 
+async def _crowd(batch):
+    """The bystanders' minds, the player AI's model on the same key: one call for the batch world.mjs sent, the answer
+    back as orders. Counted against the daily cap; a failure leaves everyone on their scripted day."""
+    try:
+        if batch["lines"] and _spend():
+            async with upstream:
+                orders, _, _ = await asyncio.to_thread(driver.crowd, FLASH, batch["lines"], batch.get("events") or [])
+            crowd_log.append({"t": round(time.time()), "n": len(batch["lines"]), "orders": orders})
+            del crowd_log[:-20]
+            if orders:
+                _tell({"t": "orders", "orders": orders})
+    except Exception as e:
+        print(f"crowd: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+    finally:
+        world["crowd"] = None
+
+
 async def _world():
     """Keeps the shared city (server/world.mjs) alive and hands its lines to every socket: a JSON line (roster, events)
     is queued for each, a snapshot (base64 of the bytes) replaces the one not yet sent. A crash loses the world's
@@ -228,6 +246,10 @@ async def _world():
             for pid, p in players.items():
                 _tell({"t": "join", "id": pid, "name": p["name"]})
             async for line in proc.stdout:
+                if line.startswith(b'{"t":"crowd"'):
+                    if not world.get("crowd"):   # one batch in flight: a slow answer skips the next batch, it does not queue them
+                        world["crowd"] = asyncio.create_task(_crowd(json.loads(line)))
+                    continue
                 text = line.startswith(b"{")
                 snap = None if text else base64.b64decode(line)
                 for p in players.values():   # each socket sends at its own pace: a slow phone skips snapshots, it does not hold up the rest
@@ -293,7 +315,8 @@ def models():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "players": len(players), "sessions": len(sessions), "calls_today": daily["calls"], "daily_cap": DAILY_CAP}
+    return {"ok": True, "players": len(players), "sessions": len(sessions), "calls_today": daily["calls"], "daily_cap": DAILY_CAP,
+            "crowd": crowd_log[-1] if crowd_log else None}
 
 
 @app.middleware("http")

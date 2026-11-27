@@ -2,7 +2,8 @@
 // sockets and feeds this process one JSON message per line on stdin ({t:'join',id,name} {t:'leave',id} {t:'pad',id,name,pad}).
 // It prints lines for app.py to pass on: 30 times a second a snapshot (sim.snapshot's bytes as base64: the one line a slow
 // socket may skip), and as JSON, which every socket must get, {t:'roster'} when someone joins, leaves or hands the pad to their model (who has
-// which slot, who is a model, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. Nobody in the city = no
+// which slot, who is a model, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. {t:'crowd'} is for
+// app.py alone (the bystanders' batch for the model), and its answer comes back on stdin as {t:'orders', orders: [[id, act, target]]}. Nobody in the city = no
 // stepping. No sockets here: no npm dependency, and a crash of the world cannot take the web server with it (app.py restarts it).
 //   node server/world.mjs            the world, on stdin/stdout
 //   node server/world.mjs load 50    50 random players for 60 s of game time, flat out: tick cost, snapshot size, memory
@@ -12,13 +13,18 @@ import RAPIER from '../static/vendor/rapier.es.js';
 import { createSim, mulberry } from '../static/sim.js';
 
 const TICK = 1000 / 60, SNAP_EVERY = 2, FULL_EVERY = 60, MAX_PLAYERS = 64, IDLE_S = 30;
+/* The bystanders' minds: every CROWD_EVERY ticks the CROWD_N people nearest a player go to app.py as one batch for the model
+   ({t:'crowd'}, never sent to a socket); its answer comes back as {t:'orders'}. People far from everyone keep their scripted day. */
+const CROWD_EVERY = 240, CROWD_N = 16;
 await RAPIER.init();
 const sim = await createSim(RAPIER, { solo: false }), seen = new Map();
 sim.mode = 'human';
 let n = 0, events = [], roster = false;
+const far = line => +(line.match(/\| \S+ (\d+) m/) || [0, 1e9])[1];   // a sim.crowd() line's distance to its nearest player
 const r2 = e => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, typeof v === 'number' ? Math.round(v * 100) / 100 : v]));
 
 function on(m) {
+  if (m.t === 'orders') { for (const [id, act, target] of Array.isArray(m.orders) ? m.orders : []) sim.order(String(id), String(act), target && String(target)); return; }
   let q = sim.players.find(p => p.id === m.id);
   /* A join for someone already here is a new socket that knows nothing: it needs the roster. A pad from someone who is
      not here is a tab that was hidden longer than IDLE_S and came back: it walks in again. */
@@ -35,6 +41,7 @@ function tick() {
   if (++n % SNAP_EVERY) return null;
   for (const [id, t] of seen) if (sim.time - t > IDLE_S) { sim.leave(id); seen.delete(id); roster = true; }   // a socket that died without a leave
   const text = [];
+  if (n % CROWD_EVERY === 0) text.push(JSON.stringify({ t: 'crowd', lines: sim.crowd().split('\n').filter(Boolean).sort((a, b) => far(a) - far(b)).slice(0, CROWD_N), events: sim.feed.slice(-4).map(f => f.text) }));
   if (roster) text.push(JSON.stringify({ t: 'roster', players: sim.players.map(q => [q.slot, q.id, q.name, +!!q.ai]), gone: sim.props.flatMap((p, i) => p.gone ? [i] : []) }));
   if (events.length) text.push(JSON.stringify({ t: 'ev', e: events }));
   const snap = sim.snapshot(roster || n % FULL_EVERY === 0);

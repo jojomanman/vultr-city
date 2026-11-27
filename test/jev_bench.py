@@ -6,15 +6,19 @@ answers whose turn side, move sign and action button agree with the reference. `
 in flight. The state-line wording here must stay the same as sim.sense() in static/sim.js.
 
   CITY_JEV_URL=http://127.0.0.1:18132 python3 test/jev_bench.py shots|score|rate
+  python3 test/jev_bench.py score deepseek-v4.1-flash-1017   # the same lines to the flash controller
 """
 import random
 import sys
 import threading
 import time
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import driver
+
+FLASH = sys.argv[2] if len(sys.argv) > 2 else ""   # a Vultr model name scores that model instead of Jev
 
 
 def side(b):
@@ -44,7 +48,7 @@ def foot(R):
     free = [R.randint(0, 1) if stuck else R.randint(2, 30), R.randint(1, 12), R.randint(1, 12)]
     v, el, clear = 0.1 if stuck else R.choice([0.0, 2.3, 5.2]), R.choice([0, 0, -6, -3, 4]), R.random() < 0.6
     line = head(f"foot, {wpn} in hand", free, v, R.choice([0, 0, 0, 30, -30]), stuck, b, d, v > 1)
-    go = f"3{1 if free[1] > free[2] else 9}{turn(b)}50n" if stuck else f"{5 if abs(b) > 100 else 6 if abs(b) > 60 else 8 if abs(b) > 25 or d < 5 else 9}5{turn(b)}50n"
+    go = f"3{1 if free[1] > free[2] else 9}{turn(b)}50n" if stuck else f"{5 if abs(b) > 100 else 7 if abs(b) > 60 else 8 if abs(b) > 25 or d < 5 else 9}5{turn(b)}50n"
     if mode == "go":
         return (line + "arrived, stand", "55550n") if d < 3 else (line + "go there", go)
     if mode == "enter":
@@ -82,17 +86,27 @@ def sane(got, want):
     return g[5] == w[5] and (int(g[2]) - 5) * (int(w[2]) - 5) >= 0 and (g[2] == "5") == (w[2] == "5") and (int(g[0]) - 5) * (int(w[0]) - 5) >= 0 and (g[0] > "5") == (w[0] > "5")
 
 
+def ask(line, driving):
+    for wait in (1, 2, 4, 0):   # the key is shared with the live game: a 429 waits, it is not a wrong answer
+        try:
+            return driver.flash(FLASH, line, driving)[0] if FLASH else driver.jev(line, driving)
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or not wait:
+                raise
+            time.sleep(wait)
+
+
 def score(n=40):
     for name, make, driving in (("foot", foot, False), ("car", car, True)):
         R, ok, bad = random.Random(99), 0, []
         for _ in range(n):
             line, want = make(R)
-            got = driver.jev(line, driving)
+            got = ask(line, driving)
             ok += sane(got, want)
             if not sane(got, want):
-                bad.append(f"  {line.split(' | ', 5)[5]}: reference {want}, Jev {got['raw']}")
+                bad.append(f"  {line.split(' | ', 5)[5]}: reference {want}, got {got['raw']}")
         print(f"{name}: {ok}/{n} sane")
-        print("\n".join(bad[:6]))
+        print("\n".join(bad[:12]))
 
 
 def rate(seconds=8):
