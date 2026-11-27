@@ -612,6 +612,7 @@ export async function createSim(R, { seed = 7 } = {}) {
     for (const c of sim.cars) {
       if (c.brain && c.driver && c.driver !== P) traffic(c);
       else if (!c.driver) applyControls(c, { handbrake: true });
+      else if (c.body.isSleeping()) c.body.wakeUp();   // a parked car sleeps; engine force alone does not wake it
       if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
     }
     world.step();

@@ -18,6 +18,13 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('parked car rests on its wheels', Math.abs(c.y - (c.T.clear + c.T.hy)) < 0.05 && c.up > 0.99 && Math.hypot(c.vx, c.vz) < 0.05, `y=${c.y.toFixed(3)} want ${(c.T.clear + c.T.hy).toFixed(3)}`);
   check('traffic moves and stays upright', sim.cars.filter(c => c.brain).every(c => c.up > 0.9) && sim.cars.filter(c => c.brain && Math.abs(c.speed) > 2).length >= 5, sim.cars.filter(c => c.brain).map(c => c.speed.toFixed(1)).join(' '));
 }
+{ // a parked car has been asleep in the physics world: it must still drive off once stolen
+  const sim = await createSim(RAPIER);
+  const a = sim.setAction({ action: 'enter_vehicle', target: 'car5' }); run(sim, 15, () => a.status === 'running');
+  const c = sim.player.car, b = sim.setAction({ action: 'drive_to', target: 'chop_shop', speed: 60 });
+  const t = run(sim, 60, () => b.status === 'running');
+  check('steals a parked car where it stands and sells it', a.status === 'done' && b.status === 'done' && sim.cash > 0, `enter ${a.status}, drive ${b.status} ${b.why || ''} after ${t.toFixed(1)} s, cash ${sim.cash}, car at ${c && c.x.toFixed(0)},${c && c.z.toFixed(0)}`);
+}
 { // human driving: throttle, steering sign, braking, handbrake skid
   const sim = await createSim(RAPIER); sim.mode = 'human';
   const P = sim.player, c = sim.cars[4];   // sedan parked on West Ave facing south
