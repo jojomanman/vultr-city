@@ -355,7 +355,7 @@ function hud() {
   $('who').textContent = (sim.mode === 'ai' && hands(now) ? 'You + ' : '') + (AI.scripted ? 'a script' : c.by || 'the controller');
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans · steps <b>${AI.done}</b> done, ${AI.lost} failed · stuck ${Math.round(ego.stuckTotal)} s · loops ${ego.loops}` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
-  ego.draw(mini, 0, 0, 180, 180, 1.6, false);
+  ego.draw(mini, 0, 0, 180, 180, false);
   graph(now);
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
