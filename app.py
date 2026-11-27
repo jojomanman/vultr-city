@@ -1,4 +1,5 @@
-"""Vultr City backend: the only place the Vultr key exists; the city itself runs in each viewer's browser.
+"""Vultr City backend: the only place the Vultr key exists, and the sockets of the one shared city (`/ws`, the world
+itself is the node child server/world.mjs; `?solo=1` runs a private city in the viewer's browser).
 
 Three calls from a browser in "the model plays" mode, each with the frame it just rendered plus the game state:
 `api/plan` (L1 goal + L2 steps, a Vultr vision model, rare), `api/decide` (L3 intent + verdict, same model, about every
@@ -19,12 +20,13 @@ import base64
 import binascii
 import json
 import os
+import secrets
 import sqlite3
 import sys
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -41,12 +43,15 @@ SESSION_AI_S = 15 * 60
 DAILY_CAP = int(os.environ.get("CITY_DAILY_CAP", "8000"))
 MAX_FRAME_B64, MAX_STATE = 200_000, 6000
 KEEP_DAYS = 7
+MAX_PLAYERS, PER_IP_PLAYERS, PAD_HZ, MAX_QUEUE = 60, 50, 30, 200   # an event's Wi-Fi is one IP for the whole room, so the per-IP cap is near the total
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 sessions = {}       # id -> {"first", "last", "stamps", "calls"}
 ips = {}            # ip -> recent call stamps
 daily = {"day": "", "calls": 0}
 upstream = asyncio.Semaphore(12)
+players = {}        # id -> {"name", "ip", "stamps", "snap", "text", "fresh"}: everyone with an open socket to the shared city
+world = {"proc": None}
 RUNS.mkdir(exist_ok=True)
 db = sqlite3.connect(RUNS / "city.db", check_same_thread=False, isolation_level=None)
 db.execute("""CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY, session TEXT, model TEXT, created REAL, game_t INT, cash INT,
@@ -199,6 +204,82 @@ async def control(request: Request):
     return {"inputs": inputs, "by": by, "lanes": JEV_LANES if by.startswith("Jev") else 1, "ms": round((time.monotonic() - t0) * 1000), "frame": body["frame_no"]}
 
 
+def _tell(msg):
+    """One message to the world process; dropped while it is down (it comes back with everyone rejoined)."""
+    proc = world["proc"]
+    if proc and proc.returncode is None:
+        proc.stdin.write((json.dumps(msg) + "\n").encode())
+
+
+async def _world():
+    """Keeps the shared city (server/world.mjs) alive and hands its lines to every socket: a JSON line (roster, events)
+    is queued for each, a snapshot (base64 of the bytes) replaces the one not yet sent. A crash loses the world's
+    state, not the players: they are joined again into the new one."""
+    while True:
+        try:
+            world["proc"] = proc = await asyncio.create_subprocess_exec(
+                "node", str(HERE / "server" / "world.mjs"), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2 ** 20)
+            for pid, p in players.items():
+                _tell({"t": "join", "id": pid, "name": p["name"]})
+            async for line in proc.stdout:
+                text = line.startswith(b"{")
+                snap = None if text else base64.b64decode(line)
+                for p in players.values():   # each socket sends at its own pace: a slow phone skips snapshots, it does not hold up the rest
+                    if text:
+                        p["text"] = p["text"][-MAX_QUEUE:] + [line.decode()]
+                    else:
+                        p["snap"] = snap
+                    p["fresh"].set()
+            await proc.wait()
+        except OSError as e:
+            print(f"world: {type(e).__name__}: {str(e)[:120]}", file=sys.stderr, flush=True)
+        await asyncio.sleep(2)
+
+
+@app.on_event("startup")
+async def _start_world():
+    world["task"] = asyncio.create_task(_world())
+
+
+@app.websocket("/ws")
+async def play(ws: WebSocket):
+    """One player in the shared city: no login, opening the socket is joining. `?id=` from an earlier `you` message takes
+    the same character back after a dropped connection (the world keeps it 30 s)."""
+    ip, pid = _ip(ws), ws.query_params.get("id", "")
+    if len(players) >= MAX_PLAYERS or sum(p["ip"] == ip for p in players.values()) >= PER_IP_PLAYERS:
+        await ws.close(1013)
+        return
+    if not (len(pid) == 8 and all(c in "0123456789abcdef" for c in pid)) or pid in players:
+        pid = secrets.token_hex(4)
+    name = "".join(c for c in ws.query_params.get("name", "") if c.isalnum() or c in " _-")[:16] or f"guest-{pid[:3]}"
+    await ws.accept()
+    p = players[pid] = {"name": name, "ip": ip, "stamps": [], "snap": None, "text": [], "fresh": asyncio.Event()}
+    _tell({"t": "join", "id": pid, "name": name})
+    await ws.send_text(json.dumps({"t": "you", "id": pid, "name": name}))
+
+    async def send():
+        while True:
+            await p["fresh"].wait()
+            p["fresh"].clear()
+            text, snap, p["text"], p["snap"] = p["text"], p["snap"], [], None
+            for line in text:
+                await ws.send_text(line)
+            if snap:
+                await ws.send_bytes(snap)
+
+    sender = asyncio.create_task(send())
+    try:
+        while True:
+            m = json.loads(await ws.receive_text())
+            if isinstance(m, dict) and isinstance(m.get("pad"), dict) and _rate(p["stamps"], time.time(), PAD_HZ):
+                _tell({"t": "pad", "id": pid, "name": name, "pad": m["pad"]})
+    except (WebSocketDisconnect, ValueError, RuntimeError):
+        pass
+    finally:
+        sender.cancel()
+        del players[pid]   # no leave: the world drops a character 30 s after its last pad, so a reconnect inside that gets it back (a later pad walks it in again)
+
+
 @app.get("/api/models")
 def models():
     return {"models": list(MODELS), "default": DEFAULT}
@@ -206,7 +287,7 @@ def models():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "sessions": len(sessions), "calls_today": daily["calls"], "daily_cap": DAILY_CAP}
+    return {"ok": True, "players": len(players), "sessions": len(sessions), "calls_today": daily["calls"], "daily_cap": DAILY_CAP}
 
 
 @app.middleware("http")

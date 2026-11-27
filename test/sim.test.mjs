@@ -197,8 +197,16 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('joining twice with one id is one player', sim.join('a') === a && sim.players.length === 2);
   a.pad.mz = 1; run(sim, 2);
   check('each pad moves only its own player', Math.hypot(a.x - a0[0], a.z - a0[1]) > 2 && Math.hypot(b.x - b0[0], b.z - b0[1]) < 0.3, `a ${Math.hypot(a.x - a0[0], a.z - a0[1]).toFixed(1)} m, b ${Math.hypot(b.x - b0[0], b.z - b0[1]).toFixed(1)} m`);
-  const snap = JSON.parse(JSON.stringify(sim.snapshot()));
-  check('a snapshot is plain JSON with a row per player, person and car', snap.players.length === 2 && snap.players[0][1] === 'Ann' && snap.peds.length === sim.peds.length && snap.cars.length === sim.cars.length);
+  const mirror = await createSim(RAPIER, { solo: false }), far = (x, y) => Math.max(...x.map((e, i) => Math.hypot(e.x - y[i].x, e.y - y[i].y, e.z - y[i].z)));
+  for (const q of sim.players) mirror.join(q.id, q.name, q.slot);
+  const full = sim.snapshot(true), t = mirror.apply(full.buffer); mirror.blend(1, 0);
+  const off = Math.max(far(sim.players, mirror.players), far(sim.peds, mirror.peds), far(sim.cars, mirror.cars));
+  check('a full snapshot puts every player, person and car of a mirror within 2 cm', off < 0.02 && Math.abs(t - sim.time) < 0.001 && mirror.players[0].state === a.state && mirror.peds.every((p, i) => p.state === sim.peds[i].state), `${(off * 100).toFixed(1)} cm, ${full.length} bytes`);
+  const still = sim.snapshot(false); run(sim, 1); const moved = sim.snapshot(false);
+  check('a delta leaves out who has not changed since the last one sent', still.length < full.length / 4 && moved.length > still.length && moved.length < full.length, `full ${full.length}, nothing moved ${still.length}, 1 s later ${moved.length} bytes`);
+  mirror.apply(moved.buffer); mirror.blend(0.5, 0);
+  const walker = sim.peds.findIndex((p, i) => Math.hypot(p.x - mirror.peds[i].net[0].x, p.z - mirror.peds[i].net[0].z) > 0.5), w = mirror.peds[walker];
+  check('blend(0.5) draws a mover half way between the last two snapshots', walker >= 0 && Math.abs(w.x - (w.net[0].x + w.net[1].x) / 2) < 0.01 && Math.abs(w.z - (w.net[0].z + w.net[1].z) / 2) < 0.01);
   sim.leave('a'); run(sim, 0.5);
   check('leaving removes the player and the world runs on', sim.players.length === 1 && sim.players[0] === b);
 }

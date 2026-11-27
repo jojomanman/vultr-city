@@ -186,16 +186,18 @@ function dressed(skin, look) {
   };
   return m;
 }
-/* Who a ped is, from its seed. The player is always the same man in a red jacket, so he is found at a glance. */
-function casting(p) {
+/* Who a ped is, from its seed. A player is always the same man, so he is found at a glance: you in a red jacket, the
+   others in the shared city each in the colour of their slot. */
+const JACKETS = [0x22e6ff, 0xff2d95, 0xf0c020, 0x30c060, 0xf08030, 0x9050e0, 0xf0f0f0, 0x3a6ae0];
+function casting(p, me) {
   const r = mulberry(p.seed), pick = a => a[Math.floor(r() * a.length)];
-  if (p.isPlayer) return { body: 'male', tone: 1, hair: ['SimpleParted'], tint: 0x0e0c0b, top: 0xb01218, legs: 0x16171b, shoes: 0xe8e6e1, sleeves: true, size: 1 };
+  if (p.isPlayer) return { body: 'male', tone: 1, hair: ['SimpleParted'], tint: 0x0e0c0b, top: me ? 0xb01218 : JACKETS[p.slot % JACKETS.length], legs: 0x16171b, shoes: 0xe8e6e1, sleeves: true, size: 1 };
   const body = pick(BODIES);
   return { body, tone: r() < 0.5 ? 0 : 1, hair: pick(CAST[body]), tint: pick(HAIR_TINT), top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), sleeves: r() < 0.5, size: 0.95 + 0.08 * r() };
 }
 
-function pedView(p, scene) {
-  const look = casting(p), K = kit[look.body], model = skeletonClone(K.scene), mixer = new THREE.AnimationMixer(model);
+function pedView(p, scene, me = false) {
+  const look = casting(p, me), K = kit[look.body], model = skeletonClone(K.scene), mixer = new THREE.AnimationMixer(model);
   look.skin = K.skins[look.tone];
   const hairMat = new THREE.MeshStandardMaterial({ color: look.tint, roughness: 0.8 });
   model.traverse(o => {
@@ -221,7 +223,7 @@ function pedView(p, scene) {
     if (cur) a.crossFadeFrom(cur, once && Math.abs(span) < 0.6 ? 0.08 : 0.2, false);
     a.play(); cur = a; return a;
   };
-  return (dt, cam) => {
+  return Object.assign((dt, cam) => {
     root.visible = p.state !== 'driving' && (p.isPlayer || Math.hypot(p.x - cam.x, p.z - cam.z) < 110);
     if (!root.visible) return;
     if (p.weapon !== (gun && gun.userData.kind)) {
@@ -255,7 +257,7 @@ function pedView(p, scene) {
     aimW += ((cur && cur.getClip().name.endsWith('_Legs') ? 1 : 0) - aimW) * Math.min(1, dt * 12);
     act.Aim_Top.setEffectiveWeight(aimW);
     mixer.update(dt);
-  };
+  }, { root });
 }
 
 const TOP = /^(spine_0[2-9]|clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky|neck|Head)/;   // the bones that carry a gun; the rest walk
@@ -287,6 +289,11 @@ export async function createActors(scene, sim, glow) {
     const gltf = await Promise.all(Object.values(CAR_GLB).map(n => rig.loadAsync(`./models/cars/${n}.glb`)));
     Object.keys(CAR_GLB).forEach((t, i) => { CARS[t] = fitCar(gltf[i], CAR_TYPES[t === 'police' ? 'sedan' : t]); });
   }
-  const views = [...sim.cars.map(c => carView(c, scene, glow)), ...[...sim.peds, sim.player].map(p => pedView(p, scene))];
-  return (dt, cam) => { for (const v of views) v(dt, cam); };
+  const views = [...sim.cars.map(c => carView(c, scene, glow)), ...sim.peds.map(p => pedView(p, scene))], mine = new Map();   // player -> view: in the shared city players come and go
+  return (dt, cam) => {
+    for (const q of sim.players) if (!mine.has(q)) mine.set(q, pedView(q, scene, q === sim.player));
+    for (const [q, v] of mine) if (!sim.players.includes(q)) { scene.remove(v.root); mine.delete(q); }
+    for (const v of views) v(dt, cam);
+    for (const v of mine.values()) v(dt, cam);
+  };
 }

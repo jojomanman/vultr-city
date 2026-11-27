@@ -40,7 +40,7 @@ WorkingDirectory=$DEST
 ExecStart=$DEST/.venv/bin/python app.py
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
-MemoryMax=300M
+MemoryMax=800M
 
 [Install]
 WantedBy=multi-user.target

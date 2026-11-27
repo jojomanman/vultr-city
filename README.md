@@ -11,23 +11,36 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
   all CC0, sources and the retarget in `ASSETS.md`), the renderer and effects.
 - `static/main.js`, `index.html`: loop, keyboard, HUD, the plan graph and the three AI loops (plan, decide, control).
 - `app.py`, `driver.py`: backend that holds the Vultr key, makes the three model calls and bounds the spend.
-- `server/world.mjs`: the one shared city for multiplayer: the same `sim.js` in node with every visitor as a player
-  (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`). Not wired to the page yet, see below.
+- `server/world.mjs`: the one shared city: the same `sim.js` in node with every visitor as a player
+  (`createSim(RAPIER, { solo: false })`, `sim.join/leave/snapshot`); app.py runs it as a child and serves `/ws`.
+
+Multiplayer (round 6, 27 Nov): opening the page is joining the one shared city, no login. `?solo=1` (or no socket
+within 5 s) gives the old private city stepped in the browser, where the model plays by default.
+- Server: app.py keeps `server/world.mjs` alive (restarted when it dies, players rejoined) and serves `/ws`. First
+  message `{t:'you',id,name}` (auto name `guest-xxx`, `?name=`, `?id=` takes the same character back within 30 s; the
+  page keeps its id in sessionStorage). The client sends `{pad:{...}}`, at most 30/s. Caps: 60 players, 50 per IP (an
+  event's Wi-Fi is one IP). The world does not step while nobody is in it.
+- Wire: 20 binary snapshots a second (`sim.snapshot`, layout in the comment above it in sim.js: 17 B a player, 11 B a
+  person, 20 B a car; who did not change since the last one sent is left out, a full one every second and on every
+  join), plus JSON text that no socket may miss: `{t:'roster', players:[[slot,id,name]], gone:[prop indexes]}` on every
+  join/leave and `{t:'ev', e:[...]}` with the sim's events (shots, hits, smashes, booms). A slow socket skips
+  snapshots, never text.
+- Browser: a mirror. The same sim from the same seed, never stepped; `sim.apply(bytes)` keeps the last two samples of
+  everything, `sim.blend(f)` draws 50 ms in the past between them (runs on ahead up to one interval when a snapshot is
+  late). You wear the red jacket, the others the colour of their slot. Anything new the page should see of the world
+  must go through `sim.snapshot`/`sim.apply` (or an event), or it exists only on the server.
+- Not mirrored yet: ragdoll limbs (a downed body plays the death clip where the server's torso lies), flying debris,
+  pushed crates, pickups, per-player stats (cash, health and grenades are).
+- Tests: `test/sim.test.mjs` (snapshot/apply/blend round trip), `test/mp_test.py [players] [seconds] [ws url]`.
+  Needs `websockets` (requirements.txt) and node on the host; the unit has `MemoryMax=800M` (python + node).
 
 State 27 Nov 18:15 (round 5, live = master ca6d030):
 - Live: gun held in the hand, 37 people with roles and reactions, touch controls (left stick, right-half look, buttons;
   `test/scenes/touch.js` walks 12 m and holds Punch with real touches at 844x390), one tick per 60 Hz frame.
 - Jev no longer runs on Jonas's PC (his word 17:51; tunnels and llama-server stopped). The page's controller is the
   Vultr flash fallback with the round-4 JSON inputs, HUD "<model> (Jev offline)". The Jev paragraph below is history.
-- Multiplayer, built so far: the sim takes any number of players, each with their own pad (`sim.players`, tests in
-  `sim.test.mjs`), and `server/world.mjs` steps it at 60 Hz, reads `{t:'join'|'leave'|'pad'}` lines on stdin and prints
-  a `{t:'snap'}` line 20 times a second. `node server/world.mjs load 50` on the VM (4 cores): tick p50 4.3 ms, p99 9.3 ms
-  of 16.7 ms, 161 MB; a snapshot is 6.3 kB as JSON, so 50 players = 51 Mbit/s out at 20 Hz: needs a compact or
-  nearby-only snapshot before the event. Branch `r6-mp` adds the socket: app.py runs the world as a child and serves `/ws`
-  (opening it is joining, auto name, `?id=` reconnect, caps 60 total / 50 per IP; `test/mp_test.py`: 20 sockets each
-  get 20.1 snapshots/s). Not merged: the page does not use it yet. Missing: the browser as a mirror of the snapshots
-  (interpolated), per-player cash and stats (one shared `sim.cash` today), `MemoryMax` (300M) raised for node, AI
-  characters as players, a 50-socket run on the VM.
+- Load, sim only (`node server/world.mjs load 50` on the VM, 4 cores, before the binary wire): tick p50 4.3 ms, p99
+  9.3 ms of 16.7 ms, 161 MB.
 - Controller on Vultr with 5 analog bars: branch `r5-bars` (driver.py prompt, examples, grammar, `read_inputs`;
   `test/jev_bench.py`, `test/pipeline_bench.py`). Not on master: app.py, main.js and sim.js there still speak the old
   inputs. Measured 18:09 with deepseek-v4.1-flash: one call 0.6 s; 8 in flight, one sent every 100 ms = 9.0 decisions/s

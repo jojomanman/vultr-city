@@ -1,4 +1,4 @@
-/* The page: game loop, human input, HUD, and the loops that let the model play.
+/* The page: the socket to the shared city, game loop, human input, HUD, and the loops that let the model play.
    One gamepad (sim.pad) is the only way to play. A human writes it from the keyboard. For the AI the only writer is a
    controller model's raw inputs (api/control: move stick in camera space, aim yaw, buttons, or throttle, brake, steer),
    which go onto the pad through the same mapping as the keys; the browser holds them until the next answer and lets
@@ -11,7 +11,57 @@ import { createGfx } from './gfx.js';
 
 const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
-const sim = await createSim(RAPIER), canvas = $('game'), gfx = await createGfx(canvas, sim);
+
+// ---- the shared city ----
+/* Everyone who opens the page is in one world, stepped on the server (server/world.mjs). This page mirrors it: the same
+   sim built from the same seed, never stepped. Snapshots land in sim.apply, and each frame sim.blend draws the city one
+   snapshot interval in the past, between the last two, so motion stays smooth whatever the network does. The pad goes
+   up when it changes. `?solo=1`, or no roster from the socket within 5 s, gives a private city stepped right here. */
+const NET_DELAY = 0.05, net = { ws: null, id: sessionStorage.cityId || '', on: false, sim: null, roster: null, off: Infinity, t0: 0, t1: 0, events: [], sent: '', sentAt: 0 };
+function dial(first = () => {}) {
+  const ws = net.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws?id=${net.id}&name=${encodeURIComponent(params.get('name') || '')}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = m => {
+    if (typeof m.data !== 'string') { if (net.sim) heard(m.data); return; }
+    const j = JSON.parse(m.data);
+    if (j.t === 'you') { sessionStorage.cityId = net.id = j.id; if (net.sim) sim.player.id = j.id; }   // the tab keeps its character over a reload or a dropped socket; the server may still hand a redial a new id
+    if (j.t === 'roster') { net.roster = j; if (net.sim) roster(); else if (j.players.some(q => q[1] === net.id)) { net.on = true; first(true); } }
+    if (j.t === 'ev' && net.sim) net.events.push(...j.e.map(happened));
+  };
+  ws.onclose = () => { first(false); if (net.on) setTimeout(dial, 1000); };
+}
+if (!params.get('solo') && !await new Promise(done => { dial(done); setTimeout(done, 5000, false); })) { net.ws.onclose = net.ws.onmessage = null; net.ws.close(); }
+const sim = await createSim(RAPIER, { solo: !net.on }), canvas = $('game');
+/* Who is here, from the server's list: [slot, id, name] each, and which breakables are already gone. */
+function roster() {
+  const { players, gone } = net.roster, say = text => sim.feed.push({ t: sim.time, text });
+  for (const q of [...sim.players]) if (q !== sim.player && !players.some(r => r[1] === q.id)) { say(`${q.name} left`); Object.assign(q, { rag: null, car: null, state: 'idle' }); sim.leave(q.id); }
+  for (const [slot, id, name] of players) {
+    const q = sim.players.find(q => q.id === id);
+    if (q) q.slot = slot; else { sim.join(id, name, slot); if (sim.player) say(`${name} is in the city`); }
+  }
+  sim.props.forEach((p, i) => { p.gone = gone.includes(i); if (p.lamp) p.lamp.dead = p.gone; });
+}
+function heard(buf) {
+  const t = sim.apply(buf), d = performance.now() / 1000 - t;
+  net.off = d - net.off > 0.5 ? d : Math.min(net.off + 0.0005, d);   // the least delay seen is the clock offset; the leak follows drift, the jump a restarted world
+  net.t0 = net.t1; net.t1 = t;
+}
+/* An event from the server made whole again: its car, and what a smash did to the thing it broke. */
+function happened(e) {
+  if ('car' in e) e.car = sim.cars[e.car];
+  const p = e.type === 'smash' && sim.props.find(p => p.kind === e.kind && !p.gone && Math.hypot(p.x - e.x, p.z - e.z) < 0.1);
+  if (p && p.kind === 'hydrant') p.jet = 6; else if (p) { p.gone = true; if (p.lamp) p.lamp.dead = true; }
+  return e;
+}
+/* The pad goes up when it changed, at most 25 times a second, and once a second regardless: the server lets go of whoever is silent for 30 s. */
+function tell(now) {
+  const p = JSON.stringify(pad, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+  if (net.ws.readyState !== 1 || now - net.sentAt < (p === net.sent ? 1000 : 40)) return;
+  net.ws.send(`{"pad":${p}}`); net.sent = p; net.sentAt = now;
+}
+if (net.on) { net.sim = sim; roster(); sim.player = sim.players.find(q => q.id === net.id); sim.pad = sim.player.pad; }
+const gfx = await createGfx(canvas, sim);
 const session = Math.random().toString(36).slice(2, 12);
 const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false });
 const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
@@ -19,7 +69,7 @@ const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
 const AI = { model: null, busy: { plan: false, decide: false }, lastDecide: -1e9, lastPlan: -1e9, lat: [], ttft: [], errors: 0, err: '', calls: 0, scripted: false,
   plan: null, stat: [], active: 0, intent: IDLE_INTENT, goal: '', motive: '', replans: 0, failAt: -1e9, failed: null, event: null, seen: { knocked: 0, delivered: 0, car: null },
   ctl: { n: 0, applied: 0, flying: 0, lanes: 1, sent: -1e9, by: '', lat: [], stamps: [], inputs: null, err: '' } };
-window.CITY = { sim, gfx, AI };   // the browser test on crib-pc reads state through this
+window.CITY = { sim, gfx, AI, net };   // the browser test on crib-pc reads state through this
 
 // ---- what the model is shown: the chase-camera frame and a north-up map with the same ids as its state ----
 const view = Object.assign(document.createElement('canvas'), { width: 600, height: 216 }), vctx = view.getContext('2d');
@@ -200,7 +250,7 @@ function input() {
   pad.run = !!(k('ShiftLeft') || k('ShiftRight')) || Math.hypot(touch.fw, touch.rt) > 0.8;   // the stick runs when pushed near its rim
   pad.steer = rt; pad.throttle = fw; pad.brake = 0; pad.handbrake = pad.jump = b('Space', 'jump');   // Space: handbrake in a car, jump on foot
   pad.enter = b('KeyF', 'enter'); pad.punch = b('KeyJ', 'punch'); pad.kick = b('KeyK', 'kick'); pad.shoot = b('KeyL', 'shoot'); pad.swap = b('KeyQ', 'swap'); pad.throw = b('KeyG', 'throw');
-  pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * 6));   // the gun follows the camera you drag
+  pad.look = Math.max(-1, Math.min(1, wrap(h - sim.player.aim) * (net.sim ? 2 : 6)));   // the gun follows the camera you drag; softer in the shared city, where the aim it reads is 0.1 s old
 }
 $('mode').onclick = () => {
   sim.mode = sim.mode === 'ai' ? 'human' : 'ai'; AI.intent = IDLE_INTENT; Object.assign(pad, idle());
@@ -258,7 +308,7 @@ function hud() {
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
   $('hp').firstElementChild.style.width = Math.max(0, P.hp) + '%';
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
-  $('tally').innerHTML = `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
+  $('tally').innerHTML = net.sim ? `<b>${sim.players.length}</b> in the city · <b>${P.grenades}</b> grenades` : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
   $('who').textContent = AI.scripted ? 'A script' : c.by || 'The controller';
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';
@@ -272,18 +322,23 @@ function hud() {
 // ---- loop ----
 let last = performance.now(), acc = 0, frames = 0, fpsAt = last, slow = 0, autoQ = !params.get('q'), hudAt = 0;
 if (params.get('q')) { gfx.setQuality(params.get('q')); $('quality').value = params.get('q'); }
-if (params.get('human')) $('mode').click();
+if (params.get('human') || (net.sim && !params.get('ai'))) $('mode').click();   // in the shared city you play; the model takes over on the button
 if (matchMedia('(pointer: coarse)').matches) touchOn();
 $('load').remove();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (now - last) / 1000), events = []; last = now;
   if (sim.mode === 'human') input();
-  acc += Math.abs(dt - DT) < 0.004 ? DT : dt;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
-  for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
-    sim.step(); events.push(...sim.events);
+  if (net.sim) {
+    tell(now); events.push(...net.events.splice(0));
+    sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - NET_DELAY - net.t0) / (net.t1 - net.t0))) : 1, dt);
+  } else {
+    acc += Math.abs(dt - DT) < 0.004 ? DT : dt;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter
+    for (let n = 0; acc >= DT && n < 4; n++, acc -= DT) {
+      sim.step(); events.push(...sim.events);
+    }
+    if (acc > DT * 4) acc = 0;
   }
-  if (acc > DT * 4) acc = 0;
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
   gfx.render(dt);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
