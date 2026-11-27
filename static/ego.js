@@ -12,9 +12,9 @@ import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5, LOOK_S = 1.5, CAR_VIEW_R = 30, DETOUR_M = 30;
 /* For the controller's cues (same rates as driver.py's TURN_DEG_S, WALK, RUN, CAR_BRAKE): main.js turns the aim at half the
    pad's 100 deg/s, and an answer is ~0.6 s old when it lands. */
-const TURN_RAD_S = 50 * Math.PI / 180, WALK = 2.3, RUN = 5.2, CAR_BRAKE = 8, LAG_S = 0.6, HIT_M = 1.3, LEAD_MAX_S = 3;
+const TURN_RAD_S = 50 * Math.PI / 180, WALK = 2.3, RUN = 5.2, CAR_BRAKE = 8, LAG_S = 0.6, HIT_M = 1.3, LEAD_MAX_S = 3, DOOR_M = 2;
 const RAYS = ['ahead', 'ahead-right', 'right', 'behind-right', 'behind', 'behind-left', 'left', 'ahead-left'];
-const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
+const wrapDeg = d => ((d + 540) % 360) - 180, m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
 
 /* Nearest point on a street (the edges are axis-aligned segments between two nodes) that can be walked to straight, and
@@ -152,6 +152,9 @@ export function createEgo(sim) {
     if (!t) return null;
     if (t.kind === 'place') return { key, kind: 'place', x: c ? t.place.road[0] : t.place.x, z: c ? t.place.road[1] : t.place.z, o: t.place };
     const o = t.car || t.ped || t.barrel;
+    /* On foot a car is reached at its door (sim.js enters within 2.2 m of it), not at its centre: aimed at the centre, the
+       character pushed into the bonnet or boot, 3-8 m from either door, and gave the step up (round p-ai4 baseline). */
+    if (t.kind === 'car' && !c) { const d = sim.door(o, sim.player); return { key, kind: 'car', x: d.x, z: d.z, o }; }
     return { key, kind: t.kind, x: o.x, z: o.z, o };
   }
   /* Street graph from here to the goal: Dijkstra over the six crossings plus the two street points, then string-pulled.
@@ -196,7 +199,7 @@ export function createEgo(sim) {
     }
     ego.solids = sol;
     ego.target = g; ego.route = g ? route(B.o, g, sol.filter(s => s.kind === 'building')) : [];
-    const pad = B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, cell = B.c ? 1 : 0.5, local = sol.filter(s => (!g || s.o !== g.o) && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30);
+    const pad = B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, cell = B.c ? 1 : 0.5, local = sol.filter(s => (!g || s.o !== g.o || (g.kind === 'car' && !B.c)) && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30);
     const round = g && ego.route.length > 1 && hyp(g.x - B.o.x, g.z - B.o.z) < DETOUR_M ? detour(local, B.o, g, pad, cell) : [];
     if (round.length) ego.route = round;   // a goal just behind a block: round its corner, not out to a street and back
     else if (ego.route.length) {   // the first leg round what stands in it, at most DETOUR_M ahead
@@ -248,7 +251,7 @@ export function createEgo(sim) {
       if (/get out|leave the car|on foot/.test(w)) return Math.abs(B.c.speed) > 1 ? 'get out: still rolling' : 'get out';
       return d < 6 ? 'arrived, stop' : 'drive there';
     }
-    if (g.kind === 'car') return d < g.o.T.hx + 1.6 ? 'get in: door in reach' : 'get in: door not in reach';
+    if (g.kind === 'car') return d < DOOR_M ? 'get in: door in reach' : 'get in: door not in reach';
     if (g.kind === 'place') return d < 2 ? 'arrived, stand' : 'go there';
     if (/grenade/.test(w)) return d > 9 && d < 16 ? 'grenade: in range' : 'grenade: not in range';
     /* A knock-out step with a gun in hand gets the shot too: a punch needs 1.3 m, and a jogger never lets it get that close. */
@@ -282,7 +285,7 @@ export function createEgo(sim) {
     return [B.c ? 'car' : `foot, ${sense.weapon} in hand`, `free ${sense.free.ahead} ${sense.free.left} ${sense.free.right}`,
       `rays ${Math.round(ego.view)} m: ${ego.rays.map((d, i) => `${RAYS[i]} ${metres(d)}`).join(', ')}`,   // each named: unnamed, flash read the first number as ahead
       `v ${(ego.speed ?? 0).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
-      ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
+      ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? Math.round(wrapDeg(bearing(r) + (ego.turn || 0) * LAG_S)) : 0}`,
       ...cues(B, r, ego.rays), want(intent, B, g, sense)].join(' | ');
   };
 
