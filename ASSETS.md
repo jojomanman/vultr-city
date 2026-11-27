@@ -20,7 +20,7 @@ from https://github.com/mrdoob/three.js/tree/r170/examples/jsm.
 
 | File | Source | Licence |
 |---|---|---|
-| `static/models/cars/sedan.glb`, `sedan-sports.glb`, `suv.glb`, `police.glb`, `Textures/colormap.png` | Kenney Car Kit 3.1 by Kenney, https://kenney.nl/assets/car-kit (`Models/GLB format/`) | CC0, `License.txt` in the kit |
+| `static/models/cars/sedan.glb`, `sedan-sports.glb`, `suv.glb`, `truck.glb`, `police.glb`, `Textures/colormap.png` | Kenney Car Kit 3.1 by Kenney, https://kenney.nl/assets/car-kit (`Models/GLB format/`) | CC0, `License.txt` in the kit |
 
 Sim type to model: `sedan` = `sedan.glb`, `sport` = `sedan-sports.glb`, `suv` = `suv.glb`; every fourth sedan by id
 (`car4`, `car8`, ...) is `police.glb`, fitted to the sedan collider. The four models share the one colour atlas.

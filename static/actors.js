@@ -10,7 +10,7 @@ import { CAR_TYPES, mulberry } from './sim.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const PAINT = { red: 0xa80f16, white: 0xdfe1e4, black: 0x0b0b0d, silver: 0x8d949b, blue: 0x12409a, yellow: 0xd9a60c, green: 0x195c33, orange: 0xd2581a, teal: 0x0f8080, purple: 0x52268f };
-const CAR_GLB = { sedan: 'sedan', sport: 'sedan-sports', suv: 'suv', police: 'police' };
+const CAR_GLB = { sedan: 'sedan', sport: 'sedan-sports', suv: 'suv', truck: 'truck', police: 'police' };
 const isPolice = c => c.type === 'sedan' && +c.id.slice(3) % 4 === 0;
 
 /* The Kit paints every face from one cell of a shared colour atlas (16 columns x 4 rows of UV), so a face's cell says
