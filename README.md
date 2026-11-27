@@ -29,7 +29,10 @@ measured 27 Nov over the tunnel to Jonas's PC: 2.0 to 2.4 inputs/s, 0.8 to 1.1 s
 renders on the same GPU). The HUD shows inputs per second, the median latency and the raw inputs. Without
 `CITY_JEV_URL`, or when Jev fails, the fastest Vultr model answers the same prompt (HUD "<model> (Jev offline)").
 Honest state: Imajev was never trained on this game; it moves, sprints, punches and fires through the pad but in the
-test runs it mostly ran around the spawn and into walls and completed no plan step.
+test runs it mostly ran around the spawn and into walls and completed no plan step. With the planner told to start
+with near targets (3919cbf), two 60 s runs: one robbed a person, stole a car and drove 88 m before sticking on a wall;
+the other fired 25 shots at one person without a hit. Known view flaw: when it backs up, the slow AI foot camera lets
+the character slide to the bottom edge of the frame.
 
 The map (round 4): a park (west) and a plaza with a fountain (east) instead of two building blocks, alleys and lots in
 the long strips. Things that break: shopfront and bus-stop glass, crates (drop cash, a grenade or a medkit), fence
