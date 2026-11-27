@@ -22,7 +22,8 @@ chown -R city:city "$DEST"
 # The key lives only here and in the backend process; browsers never see it.
 if [ -n "${VULTR_INFERENCE_KEY:-}" ]; then
   umask 077
-  printf 'VULTR_INFERENCE_KEY=%s\nCITY_HOST=%s\nCITY_PORT=%s\n' "$VULTR_INFERENCE_KEY" "${CITY_HOST:-127.0.0.1}" "${CITY_PORT:-8620}" > "$ENV"
+  # CITY_JEV_URL: the llama-server with the Jev controller model; empty = the Vultr flash model holds the pad, labelled "Jev offline".
+  printf 'VULTR_INFERENCE_KEY=%s\nCITY_HOST=%s\nCITY_PORT=%s\nCITY_JEV_URL=%s\n' "$VULTR_INFERENCE_KEY" "${CITY_HOST:-127.0.0.1}" "${CITY_PORT:-8620}" "${CITY_JEV_URL:-}" > "$ENV"
   umask 022
 fi
 
