@@ -145,22 +145,23 @@ function lane(a, b) {
   return { a, b, dx, dz, len: L - 2 * m, s: { x: A[0] + dx * m + ox, z: A[1] + dz * m + oz }, e: { x: B[0] - dx * m + ox, z: B[1] - dz * m + oz } };
 }
 
-export const WIRE = 9;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
+export const WIRE = 10;   // the snapshot layout's number: the server names it in every roster, and a page built for another one reloads itself
 export async function createSim(R, { seed = 7, solo = true } = {}) {
   const rnd = mulberry(seed * 977 + 1), mainRnd = rnd, map = buildMap(seed);
   const world = new R.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   const sim = { map, world, cars: [], peds: [], players: [], bombs: [], barrels: [], player: null, events: [], downed: [], time: 0, mode: 'ai', feed: [],
     stats: { stunts: 0, broken: 0, kos: 0, shots: 0, booms: 0, stolen: 0, delivered: 0, crashes: 0, knocked: 0, distance: 0 } };
+  const walls = [];   // the footprint of everything that stands in a walker's way ({x, z, hx, hz, of: the lamp or prop it goes away with}): a page walks its own character against these (sim.predict)
 
   // ---- static world -------------------------------------------------------------------------------------
   {
     const X0 = -104, X1 = 104, Z0 = -80, Z1 = 80, nx = (X1 - X0) * 2, nz = (Z1 - Z0) * 2, hts = new Float32Array((nx + 1) * (nz + 1));
     for (let j = 0; j <= nx; j++) for (let i = 0; i <= nz; i++) hts[i + j * (nz + 1)] = groundH(X0 + j / 2, Z0 + i / 2);
     world.createCollider(R.ColliderDesc.heightfield(nz, nx, hts, { x: X1 - X0, y: 1, z: Z1 - Z0 }).setFriction(1).setCollisionGroups(grp(G_WORLD, 0xffff)));
-    const box = (x, y, z, hx, hy, hz) => world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(0.3).setCollisionGroups(grp(G_WORLD, 0xffff)));
+    const box = (x, y, z, hx, hy, hz, of) => { if (y + hy > 0.6) walls.push({ x, z, hx, hz, of }); return world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(0.3).setCollisionGroups(grp(G_WORLD, 0xffff))); };
     for (const b of map.buildings) box(b.x, b.h / 2, b.z, b.w / 2, b.h / 2, b.d / 2);
-    for (const l of map.lamps) l.col = box(l.x, 2.5, l.z, 0.11, 2.5, 0.11);
+    for (const l of map.lamps) l.col = box(l.x, 2.5, l.z, 0.11, 2.5, 0.11, l);
     for (const p of map.palms) box(p.x, 3, p.z, 0.2, 3, 0.2);
     for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
     box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
@@ -434,7 +435,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const LOOPS = [[[-74.5, -38.5], [-9.5, -38.5], [-9.5, 38.5], [-74.5, 38.5]], [[9.5, -38.5], [74.5, -38.5], [74.5, 38.5], [9.5, 38.5]], [[-93.5, -57.5], [93.5, -57.5], [93.5, 58.5], [-93.5, 58.5]]].map(L => L.map(([x, z]) => sq(x, z)));
   function makePed(x, z, isPlayer, id = 'you', rnd = mainRnd) {   // specials.js passes its own stream
     const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, groundH(x, z) + 0.02, z).lockRotations().setCanSleep(false));
-    world.createCollider(R.ColliderDesc.capsule(0.55, 0.28).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
+    world.createCollider(R.ColliderDesc.capsule(0.55, BODY_R).setTranslation(0, 0.83, 0).setMass(75).setFriction(0).setCollisionGroups(grp(G_PED, G_WORLD | G_CAR | G_PED)), body);
     const p = { id: isPlayer ? id : 'ped' + (sim.peds.length + 1), isPlayer, body, x, y: 0, z, h: rnd() * 6.28, v: 0, state: isPlayer ? 'idle' : 'walk', t: 0, hp: isPlayer ? 100 : 55 + rnd() * 50,
       tough: rnd() < 0.3, seed: Math.floor(rnd() * 1e6), strike: null, cd: 0, mood: null, rag: null, car: null, push: null, lastHit: -99,
       loop: Math.floor(rnd() * 3), wp: 0, home: 'walk', role: 'route', fear: null, wary: null, until: 0, dir: rnd() < 0.5 ? 1 : -1, off: (rnd() - 0.5) * 2.4, pace: 1.15 + rnd() * 0.5 };
@@ -819,6 +820,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     unseat(c.driver, c); c.stolen = false;
     respawn(c);
   }
+  const WALK = 2.3, RUN = 5.2, BODY_R = 0.28;
   function playerPad(P) {
     const u = P.pad, enter = u.enter && !P.held;   // enter acts on the press, not while held
     P.held = u.enter;
@@ -838,7 +840,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       if (near.d < 5 && near.c.brain) near.c.yieldT = 2.5;
     }
     const tilt = hyp(u.mx, u.mz);   // a light tilt turns on the spot, a full one walks
-    if (tilt > 0.3) { P.v = u.run ? 5.2 : 2.3; move(P, P.x + u.mx * 4, P.z + u.mz * 4, P.v); } else { halt(P); P.v = 0; if (tilt > 0.02) face(P, P.x + u.mx, P.z + u.mz); }
+    if (tilt > 0.3) { P.v = u.run ? RUN : WALK; move(P, P.x + u.mx * 4, P.z + u.mz * 4, P.v); } else { halt(P); P.v = 0; if (tilt > 0.02) face(P, P.x + u.mx, P.z + u.mz); }
     if (u.jump && P.y - groundH(P.x, P.z) < 0.06 && !(P.air > 0)) { const v = P.body.linvel(); P.body.setLinvel({ x: v.x, y: 4.3, z: v.z }, true); P.air = 0.55; }
     if (u.swap && !P.swapped) { const own = [null, ...SLOTS.filter(w => P.guns.has(w))]; P.weapon = own[(own.indexOf(P.weapon) + 1) % own.length]; P.gunCd = 0.2; }
     if (u.pick !== P.picked && SLOTS.includes(u.pick)) {   // the wheel: a gun you carry goes in the hand, a throwable becomes what G throws
@@ -913,7 +915,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const old = sim.players.find(q => q.id === id), k = sim.players.length, a = slot * 2.4, r = 6 + slot % 8;   // the shared city drops you in a ring round the plaza fountain, where everyone else lands too
     if (old) return old;
     const q = solo ? makePed(sqx(-88) + (k % 6) * 1.6, sqz(30) - Math.floor(k / 6 % 8) * 1.6, true, id) : makePed(map.fountain.x + Math.sin(a) * r, map.fountain.z + Math.cos(a) * r, true, id);
-    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0, guns: new Set(['pistol', 'rifle']), ammo: {}, stickies: 0, throwable: 'grenade', score: 0 });
+    Object.assign(q, { name, slot, cash: 0, pad: { ...REST }, h: solo ? Math.PI / 2 : a, aim: solo ? Math.PI / 2 : a, weapon: 'pistol', gunCd: 0, grenades: POUCH, refill: 0, tick: 0, guns: new Set(['pistol', 'rifle']), ammo: {}, stickies: 0, throwable: 'grenade', score: 0 });
     sim.players.push(q);
     return q;
   };
@@ -992,8 +994,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   sim.benches = sim.props.filter(p => p.kind === 'bench');
   const solid = (p, desc) => { p.col = world.createCollider(desc.setFriction(0.5).setCollisionGroups(grp(G_WORLD, 0xffff))); };
   for (const p of sim.props) {
-    if (p.kind === 'fence') solid(p, R.ColliderDesc.cuboid(2, 0.55, 0.06).setTranslation(p.x, CURB + 0.55, p.z));
-    else if (p.kind === 'hydrant') solid(p, R.ColliderDesc.cylinder(0.4, 0.2).setTranslation(p.x, CURB + 0.4, p.z));
+    if (p.kind === 'fence') { solid(p, R.ColliderDesc.cuboid(2, 0.55, 0.06).setTranslation(p.x, CURB + 0.55, p.z)); walls.push({ x: p.x, z: p.z, hx: 2, hz: 0.06, of: p }); }
+    else if (p.kind === 'hydrant') { solid(p, R.ColliderDesc.cylinder(0.4, 0.2).setTranslation(p.x, CURB + 0.4, p.z)); walls.push({ x: p.x, z: p.z, hx: 0.2, hz: 0.2, of: p }); }
     else if (p.kind === 'bench')   // cars and bodies hit a bench, people pass through it, so a sitter can sit on it
       p.col = world.createCollider(R.ColliderDesc.cuboid(0.9, 0.25, 0.3).setTranslation(p.x, CURB + 0.25, p.z).setRotation(yawQuat(p.h)).setCollisionGroups(grp(G_WORLD, G_CAR | G_RAG)));
     else if (p.kind === 'crate') {
@@ -1095,7 +1097,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     sim.time += DT; sim.events.length = 0;
     brawl(); distract();
     for (const p of sim.peds) if (p.state !== 'driving' && p.state !== 'ride') p.cop ? police.copBrain(p) : pedBrain(p);
-    for (const P of sim.players) { playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
+    for (const P of sim.players) { P.tick = P.tick + 1 & 0xffff; playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.off) continue;   // a police car waiting in the pool
@@ -1175,7 +1177,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const person = p => { pos(p.rag ? p.rag[0].translation() : p); i8(ang(p.h)); u8(STATES.indexOf(p.state)); u8(WEAPONS.indexOf(p.weapon || null) | STRIKES.indexOf(p.strike ? p.strike.type : null) << 3); u8(p.car ? sim.cars.indexOf(p.car) : 255); };
     wire.setUint8(0, full ? 1 : 0); wire.setUint32(1, Math.round(sim.time * 1000), true);
     wire.setUint8(5, sim.players.length);
-    for (const p of sim.players) { u8(p.slot); person(p); i8(ang(p.aim)); u8(clamp(Math.round(p.hp), 0, 255)); u8(p.grenades); wire.setUint32(o, p.cash, true); o += 4; toys.writePlayer(p, { u8, i16 }); }
+    for (const p of sim.players) { u8(p.slot); person(p); i8(ang(p.aim)); u8(clamp(Math.round(p.hp), 0, 255)); u8(p.grenades); wire.setUint32(o, p.cash, true); o += 4; toys.writePlayer(p, { u8, i16 }); i16(p.tick); }
     wire.setUint8(6, some('p', sim.peds, person));
     wire.setUint8(7, some('c', sim.cars, c => { pos(c); for (const k of 'xyzw') i16(Math.round(c.q[k] * 32767)); i8(clamp(Math.round(c.speed * 2), -127, 127)); i8(Math.round(c.steer * 100)); u8(Math.round(c.damage * 100)); u8(Math.round(c.skid * 100)); u8((c.driver ? 1 : 0) | (c.braking ? 2 : 0) | (c.blown ? 4 : 0)); }));
     wire.setUint8(8, some('b', sim.barrels, b => { pos(b); u8(b.gone ? 1 : 0); }));
@@ -1219,6 +1221,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       const slot = u8(), p = sim.players.find(q => q.slot === slot) || { strike: null }, s = person(p);
       s.aim = rad(); Object.assign(p, { hp: u8(), grenades: u8(), cash: v.getUint32(o, true) }); o += 4; toys.readPlayer(p, { u8, i16 });
       p.net = [p.net ? p.net[1] : s, s];
+      const tick = i16() & 0xffff;
+      if (p === sim.player) settle(s, tick);
     }
     for (let n = v.getUint8(6); n--;) { const p = sim.peds[u8()], s = person(p); p.net = [p.net ? p.net[1] : s, s]; }
     for (let n = v.getUint8(7); n--;) {
@@ -1252,7 +1256,51 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     }
     for (const p of sim.props) if (p.jet > 0) p.jet -= dt;
     specials.blend(f);
+    const P = sim.player;
+    if (!P) return;
+    const afoot = P.state === 'idle';
+    if (afoot && !own) { own = { x: P.x + slip.x, z: P.z + slip.z, h: P.h, ring: [] }; slip.x = slip.z = 0; }
+    if (!afoot && own) { if (P.state !== 'driving') { slip.x = own.x - P.x; slip.z = own.z - P.z; } own = null; }
+    if (own) { P.x = own.x; P.z = own.z; P.h = own.h; return; }
+    const fade = Math.exp(-dt * 10);   // climbing in, shoved or floored it is where the server has it; the step it had walked ahead melts away
+    slip.x *= fade; slip.z *= fade; P.x += slip.x; P.z += slip.z;
   };
+  /* Your own character does not wait for the round trip (a key showed on screen one trip to the server and a snapshot
+     interval late): the page walks it at once. predict() is one 60 Hz tick of playerPad's walk for the local pad, pushed out
+     of walls and cars, and remembers where each tick left it. The server says in every snapshot which of those ticks its
+     state answers (P.tick: the count the pad message carried, +1 a step), and settle() pays the difference back a part
+     per snapshot, all at once when it is metres (a respawn, a throw). Only a character on its feet is walked here; the aim
+     stays the server's, because that is where the bullets leave from. */
+  const PAY = 0.12, JUMP_M = 3, slip = { x: 0, z: 0 };
+  let own = null, ticks = 0;
+  function shove(o, w, h = 0) {   // out of a box footprint by the shortest way
+    const sh = Math.sin(h), ch = Math.cos(h), dx = o.x - w.x, dz = o.z - w.z;
+    let lx = dx * ch - dz * sh, lz = dx * sh + dz * ch;
+    const ex = lx - clamp(lx, -w.hx, w.hx), ez = lz - clamp(lz, -w.hz, w.hz), d = hyp(ex, ez);
+    if (d >= BODY_R) return;
+    if (d > 1e-6) { lx += ex / d * (BODY_R - d); lz += ez / d * (BODY_R - d); }
+    else if (w.hx - Math.abs(lx) < w.hz - Math.abs(lz)) lx = (lx < 0 ? -1 : 1) * (w.hx + BODY_R);
+    else lz = (lz < 0 ? -1 : 1) * (w.hz + BODY_R);
+    o.x = w.x + lx * ch + lz * sh; o.z = w.z - lx * sh + lz * ch;
+  }
+  sim.predict = u => {
+    ticks = ticks + 1 & 0xffff;
+    if (!own) return ticks;
+    const tilt = hyp(u.mx, u.mz), to = Math.atan2(u.mx, u.mz), v = (u.run ? RUN : WALK) * DT / tilt;
+    if (tilt > 0.3) { own.h += clamp(wrap(to - own.h), -9 * DT, 9 * DT); own.x += u.mx * v; own.z += u.mz * v; }
+    else if (tilt > 0.02) own.h += clamp(wrap(to - own.h), -10 * DT, 10 * DT);
+    if (u.shoot && sim.player.weapon) own.h = sim.player.aim;
+    for (const w of walls) if (!w.of?.gone && !w.of?.dead) shove(own, w);
+    for (const c of sim.cars) if (!c.off && c.y - c.T.hy < 1.5) shove(own, { x: c.x, z: c.z, hx: c.T.hx, hz: c.T.hz }, c.h);
+    own.ring[ticks & 255] = { n: ticks, x: own.x, z: own.z, h: own.h };
+    return ticks;
+  };
+  function settle(s, n) {
+    const was = own?.ring[n & 255];
+    if (was?.n !== n) return;
+    const dx = s.x - was.x, dz = s.z - was.z, k = hyp(dx, dz) > JUMP_M ? 1 : PAY, dh = wrap(s.h - was.h) * k;
+    for (const e of [own, ...own.ring]) if (e) { e.x += dx * k; e.z += dz * k; e.h += dh; }
+  }
   sim.describe = (P = sim.player) => {
     const c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });
     const by = (list, n) => list.map(o => ({ o, d: hyp(o.x - P.x, o.z - P.z) })).sort((p, q) => p.d - q.d).slice(0, n).map(e => e.o);

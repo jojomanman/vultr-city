@@ -283,7 +283,7 @@ export function addPolice(sim, k) {
     read(u8, i16) {
       for (const p of sim.players) W(p).stars = 0;
       for (let n = u8(); n--;) {
-        const p = sim.players.find(q => q.slot === u8()) || {}, b = u8(), w = p.isPlayer ? W(p) : {};
+        const slot = u8(), p = sim.players.find(q => q.slot === slot) || {}, b = u8(), w = p.isPlayer ? W(p) : {};   // the slot is read once: inside find() every player looked at ate a byte, and the rest of the snapshot was read out of step
         Object.assign(w, { stars: b & 7, seen: !!(b & 8), x: i16() / 10, z: i16() / 10, r: u8(), cool: u8() });
       }
       const out = u8();

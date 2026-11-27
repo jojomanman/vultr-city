@@ -22,7 +22,7 @@ await RAPIER.init();
    snapshot interval in the past, between the last two (and up to one interval ahead of the last when the next is
    late), so motion stays smooth on an uneven network. The pad goes up when it changes. `?solo=1`, or no roster from
    the socket within 5 s, gives a private city stepped right here. */
-const net = { ws: null, id: sessionStorage.cityId || '', on: false, sim: null, roster: null, off: Infinity, t0: 0, t1: 0, events: [], sent: '', sentAt: 0 };
+const net = { ws: null, id: sessionStorage.cityId || '', on: false, sim: null, roster: null, off: Infinity, t0: 0, t1: 0, events: [], pad: '', sent: '', sentAt: 0, tick: 0, from: 0 };
 function dial(first = () => {}) {
   const ws = net.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws?id=${net.id}&name=${encodeURIComponent(params.get('name') || '')}`);
   ws.binaryType = 'arraybuffer';
@@ -66,11 +66,14 @@ function happened(e) {
   return e;
 }
 /* The pad goes up when it changed, at most 25 times a second, and once a second regardless: the server lets go of whoever is
-   silent for 30 s. `ai` rides along while the model plays, so everyone's count can tell people from models. */
+   silent for 30 s. `ai` rides along while the model plays, so everyone's count can tell people from models. `n` = how many
+   ticks this page had walked its own character when this pad took over (now, for an unchanged one): the server counts on
+   from it, so its snapshots say which of the page's ticks they answer (sim.js, sim.predict). */
 function tell(now) {
-  const p = `{"pad":${JSON.stringify(pad, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v)}${sim.mode === 'ai' ? ',"ai":1' : ''}}`;
+  const p = `"pad":${JSON.stringify(pad, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v)}${sim.mode === 'ai' ? ',"ai":1' : ''}`;
+  if (p !== net.pad) { net.pad = p; net.from = net.tick; }
   if (net.ws.readyState !== 1 || now - net.sentAt < (p === net.sent ? 1000 : 40)) return;
-  net.ws.send(p); net.sent = p; net.sentAt = now;
+  net.ws.send(`{${p},"n":${p === net.sent ? net.tick : net.from}}`); net.sent = p; net.sentAt = now;
 }
 if (net.on) { net.sim = sim; roster(); sim.player = sim.players.find(q => q.id === net.id); sim.pad = sim.player.pad; }
 const gfx = await createGfx(canvas, sim), ego = createEgo(sim), sound = createSound(sim);
@@ -416,6 +419,7 @@ function frame(now) {
   const scale = !net.sim && sim.player.stunt?.slow ? 0.3 : 1;   // a ramp jump plays in slow motion in a private city; the shared world never slows
   if (net.sim) {
     tell(now); events.push(...net.events.splice(0));
+    for (acc += Math.abs(dt - DT) < 0.004 ? DT : dt; acc >= DT; acc -= DT) net.tick = sim.predict(pad);
     sim.blend(net.t1 > net.t0 ? Math.max(0, Math.min(2, (now / 1000 - net.off - net.t1) / (net.t1 - net.t0))) : 1, dt);
   } else {
     acc += (Math.abs(dt - DT) < 0.004 ? DT : dt) * scale;   // a 60 Hz screen gets exactly one tick a frame: its uneven frame times otherwise give 0 or 2 ticks, seen as jitter

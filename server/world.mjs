@@ -1,5 +1,5 @@
 // The one shared city: the same sim.js the browser runs, stepped here at 60 Hz with every visitor as a player. app.py owns the
-// sockets and feeds this process one JSON message per line on stdin ({t:'join',id,name} {t:'leave',id} {t:'pad',id,name,pad}).
+// sockets and feeds this process one JSON message per line on stdin ({t:'join',id,name} {t:'leave',id} {t:'pad',id,name,pad,n}).
 // It prints lines for app.py to pass on: 30 times a second a snapshot (sim.snapshot's bytes as base64: the one line a slow
 // socket may skip), and as JSON, which every socket must get, {t:'roster'} when someone joins, leaves or hands the pad to their model (who has
 // which slot, who is a model, which breakables are gone) and {t:'ev'} with what happened since the last snapshot. {t:'crowd'} is for
@@ -33,6 +33,7 @@ function on(m) {
   seen.set(q.id, sim.time);
   if (m.t === 'leave') { sim.leave(q.id); seen.delete(q.id); roster = true; }
   if (m.t === 'pad' && !m.ai !== !q.ai) { q.ai = !!m.ai; roster = true; }   // the model took this pad, or gave it back: the count everyone shows changes
+  if (m.t === 'pad' && Number.isInteger(m.n)) q.tick = m.n & 0xffff;   // how many ticks its page had walked when this pad took over: the next step here answers the page's tick n + 1 (sim.js, sim.predict)
   if (m.t === 'pad' && m.pad && typeof m.pad === 'object') for (const k in q.pad) if (typeof m.pad[k] === typeof q.pad[k]) q.pad[k] = typeof m.pad[k] === 'number' ? Math.max(-1, Math.min(1, m.pad[k])) : m.pad[k];
 }
 /* One 60 Hz step; every second one returns what to send: { text: JSON lines for everyone, snap: the snapshot's bytes }. */

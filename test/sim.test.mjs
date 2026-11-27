@@ -356,4 +356,38 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   check('a mirror gets every bike and dog within 1 cm, with state', off < 0.01 && mirror.bikes.every((m, i) => m.down === sim.bikes[i].down) && mirror.dogs.every((m, i) => m.act === sim.dogs[i].act && m.leash === sim.dogs[i].leash), `${(off * 100).toFixed(2)} cm, ${size} bytes for 4 bikes + 3 dogs`);
   check('heavy people among the crowd, none on a bike', sim.peds.some(p => p.heavy) && sim.bikes.every(b => !b.rider.heavy));
 }
+{ // your own character is walked by the page at once (sim.predict) and settles on what the server says, 4 ticks of line each way
+  const sim = await createSim(RAPIER, { solo: false }), mirror = await createSim(RAPIER, { solo: false }), LAG = 4;
+  const P = sim.join('p1'), M = mirror.player = mirror.join('p1', 'p1', P.slot), pad = { ...P.pad }, up = [], down = [];
+  let sent = '', n = 0, i = 0, lead = 0, jerk = 0, first = -1;
+  const frame = () => {
+    const was = [M.x, M.z], key = JSON.stringify(pad);
+    if (key !== sent) { sent = key; up.push({ at: i + LAG, pad: { ...pad }, n }); }
+    n = mirror.predict(pad);
+    while (up[0]?.at <= i) { const m = up.shift(); Object.assign(P.pad, m.pad); P.tick = m.n; }
+    sim.step();
+    if (i % 2 === 0) down.push({ at: i + LAG, buf: sim.snapshot(i % 60 === 0).buffer });
+    while (down[0]?.at <= i) mirror.apply(down.shift().buf);
+    mirror.blend(1, 1 / 60); i++;
+    lead = Math.max(lead, Math.hypot(M.x - P.x, M.z - P.z)); jerk = Math.max(jerk, Math.hypot(M.x - was[0], M.z - was[1]));
+  };
+  const go = (secs, each) => { for (let k = 0; k < secs * 60; k++) { frame(); each?.(); } }, apart = () => Math.hypot(M.x - P.x, M.z - P.z);
+  P.body.setTranslation({ x: 0, y: 0.2, z: 70 }, true); go(1);
+  const x0 = M.x, z0 = M.z, t0 = i; pad.mz = 1; jerk = lead = 0;
+  go(2, () => { if (first < 0 && Math.hypot(M.x - x0, M.z - z0) > 0.005) first = i - t0; });
+  const walked = Math.hypot(M.x - x0, M.z - z0);
+  check('a key moves your own character on the same tick, at walking pace, never far ahead of the server', first === 1 && Math.abs(walked - 4.6) < 0.3 && lead < 0.5 && jerk < 2.3 / 60 * 1.6, `first move on tick ${first}, ${walked.toFixed(2)} m in 2 s, at most ${lead.toFixed(2)} m ahead, biggest step ${(jerk * 100).toFixed(1)} cm`);
+  pad.mz = 0; go(1.5);
+  check('standing again, the page and the server agree', apart() < 0.03, `${(apart() * 100).toFixed(1)} cm apart`);
+  const b = sim.map.buildings.reduce((a, c) => Math.hypot(c.x - P.x, c.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? c : a);
+  P.body.setTranslation({ x: b.x, y: 0.2, z: b.z + b.d / 2 + 2 }, true); go(1); pad.mz = -1; pad.run = true; go(3);
+  check('a wall stops the walked-ahead character where it stops the real one', M.z > b.z + b.d / 2 + 0.2 && apart() < 0.1, `${(M.z - b.z - b.d / 2).toFixed(2)} m from the wall, ${(apart() * 100).toFixed(1)} cm apart`);
+  pad.mz = 0; pad.run = false; go(1);
+  P.body.setTranslation({ x: P.x + 1, y: P.y, z: P.z }, true); jerk = 0; go(0.25); const mid = apart(); go(1.5);
+  check('a shove the page did not see is paid back over a few snapshots, not in one jump', jerk < 0.2 && mid > 0.02 && apart() < 0.03, `biggest step ${(jerk * 100).toFixed(1)} cm, ${(mid * 100).toFixed(0)} cm left after 0.25 s, ${(apart() * 100).toFixed(1)} cm at the end`);
+  P.body.setTranslation({ x: P.x + 12, y: P.y, z: P.z }, true); go(0.5);
+  check('metres away (a respawn): there at once', apart() < 0.05, `${(apart() * 100).toFixed(1)} cm apart`);
+  sim.knock(P, 3, 0, 0); go(2.5); const lying = apart(); go(6);
+  check('knocked down it lies where the server has it, and walks on from there', lying < 0.05 && P.state === 'idle' && apart() < 0.05, `${(lying * 100).toFixed(1)} cm while down, ${P.state}, ${(apart() * 100).toFixed(1)} cm after`);
+}
 process.exit(failed ? 1 : 0);

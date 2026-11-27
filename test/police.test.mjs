@@ -75,6 +75,9 @@ const onDuty = sim => sim.cops.filter(p => p.state !== 'off');
   check('mirror reads the wanted rows', m.players[0].wanted.stars === 1 && !m.players[1].wanted.stars);
   sim.leave('a'); run(sim, 1);
   check('leaving player: units stand down', onDuty(sim).every(p => p.leaving || p.state === 'off'));
+  const C = sim.join('c'); m.leave('a'); m.join('c', 'c', C.slot); sim.report(C, 'wound'); run(sim, 1); m.apply(sim.snapshot(true).buffer); m.blend(1, 0);   // C is not the first in the list: its row once ate a byte per player looked at
+  const off = Math.hypot(m.bikes[0].x - sim.bikes[0].x, m.bikes[0].z - sim.bikes[0].z);
+  check('mirror reads a wanted player who is not the first, and all that follows the row', m.players[1].wanted.stars === 1 && off < 0.01, `${m.players[1].wanted.stars} star(s), bike ${off.toFixed(2)} m off`);
 }
 console.log(failed ? `${failed} FAILED` : 'all ok', `(stars at ${STARS.join('/')})`);
 process.exit(failed ? 1 : 0);
