@@ -272,7 +272,7 @@ async def play(ws: WebSocket):
         while True:
             m = json.loads(await ws.receive_text())
             if isinstance(m, dict) and isinstance(m.get("pad"), dict) and _rate(p["stamps"], time.time(), PAD_HZ):
-                _tell({"t": "pad", "id": pid, "name": name, "pad": m["pad"]})
+                _tell({"t": "pad", "id": pid, "name": name, "pad": m["pad"], "ai": bool(m.get("ai"))})
     except (WebSocketDisconnect, ValueError, RuntimeError):
         pass
     finally:

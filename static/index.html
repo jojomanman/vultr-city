@@ -19,6 +19,7 @@
   #hp { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); margin: 6px 0 8px; overflow: hidden; }
   #hp i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), #ffb020); }
   #tally { color: var(--dim); } #tally b { color: var(--ink); }
+  #online:not(:empty) { font-weight: 600; margin-bottom: 4px; } #online:not(:empty)::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #3ddc84; }
   #speed { font-size: 22px; font-weight: 700; } #speed small { font-size: 11px; color: var(--dim); font-weight: 400; }
   #ai { right: 18px; top: 18px; width: 348px; max-height: calc(100% - 36px); overflow: hidden; }
   #ai h1 { margin: 0 0 2px; font-size: 15px; font-weight: 700; } #ai h1 span { color: var(--cyan); }
@@ -66,6 +67,7 @@
 <div id="load">Loading Vultr City</div>
 
 <div class="card" id="stats">
+  <div id="online"></div>
   <div id="cash">$0</div>
   <div id="hp"><i style="width:100%"></i></div>
   <div id="speed"></div>

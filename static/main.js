@@ -33,14 +33,18 @@ function dial(first = () => {}) {
 }
 if (!params.get('solo') && !await new Promise(done => { dial(done); setTimeout(done, 5000, false); })) { net.ws.onclose = net.ws.onmessage = null; net.ws.close(); }
 const sim = await createSim(RAPIER, { solo: !net.on }), canvas = $('game');
-/* Who is here, from the server's list: [slot, id, name] each, and which breakables are already gone. */
+/* Who is here, from the server's list: [slot, id, name, 1 when its model plays] each, and which breakables are already gone.
+   The count goes in the tab title too, so it shows on a projector or in a tab bar. */
 function roster() {
   const { players, gone } = net.roster, say = text => sim.feed.push({ t: sim.time, text });
   for (const q of [...sim.players]) if (q !== sim.player && !players.some(r => r[1] === q.id)) { say(`${q.name} left`); Object.assign(q, { rag: null, car: null, state: 'idle' }); sim.leave(q.id); }
-  for (const [slot, id, name] of players) {
-    const q = sim.players.find(q => q.id === id);
-    if (q) q.slot = slot; else { sim.join(id, name, slot); if (sim.player) say(`${name} is in the city`); }
+  for (const [slot, id, name, ai] of players) {
+    let q = sim.players.find(q => q.id === id);
+    if (!q) { q = sim.join(id, name, slot); if (sim.player) say(`${name} is in the city`); }
+    q.slot = slot; q.ai = !!ai;
   }
+  const bots = players.filter(r => r[3]).length;
+  document.title = `${players.length - bots} playing${bots ? ` + ${bots} AI` : ''} · Vultr City`;
   sim.props.forEach((p, i) => { p.gone = gone.includes(i); if (p.lamp) p.lamp.dead = p.gone; });
 }
 function heard(buf) {
@@ -55,11 +59,12 @@ function happened(e) {
   if (p && p.kind === 'hydrant') p.jet = 6; else if (p) { p.gone = true; if (p.lamp) p.lamp.dead = true; }
   return e;
 }
-/* The pad goes up when it changed, at most 25 times a second, and once a second regardless: the server lets go of whoever is silent for 30 s. */
+/* The pad goes up when it changed, at most 25 times a second, and once a second regardless: the server lets go of whoever is
+   silent for 30 s. `ai` rides along while the model plays, so everyone's count can tell people from models. */
 function tell(now) {
-  const p = JSON.stringify(pad, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+  const p = `{"pad":${JSON.stringify(pad, (k, v) => typeof v === 'number' ? Math.round(v * 100) / 100 : v)}${sim.mode === 'ai' ? ',"ai":1' : ''}}`;
   if (net.ws.readyState !== 1 || now - net.sentAt < (p === net.sent ? 1000 : 40)) return;
-  net.ws.send(`{"pad":${p}}`); net.sent = p; net.sentAt = now;
+  net.ws.send(p); net.sent = p; net.sentAt = now;
 }
 if (net.on) { net.sim = sim; roster(); sim.player = sim.players.find(q => q.id === net.id); sim.pad = sim.player.pad; }
 const gfx = await createGfx(canvas, sim);
@@ -309,7 +314,9 @@ function hud() {
   $('cash').textContent = '$' + sim.cash.toLocaleString('en-US');
   $('hp').firstElementChild.style.width = Math.max(0, P.hp) + '%';
   $('speed').innerHTML = P.state === 'driving' ? `${Math.round(Math.abs(P.car.speed) * 3.6)} <small>km/h · ${esc(P.car.color)} ${P.car.type}${P.car.damage > 0.05 ? ` · damage ${Math.round(P.car.damage * 100)} %` : ''}</small>` : '';
-  $('tally').innerHTML = net.sim ? `<b>${sim.players.length}</b> in the city · <b>${P.grenades}</b> grenades` : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
+  const bots = sim.players.filter(q => q.ai).length, people = sim.players.length - bots;
+  $('online').innerHTML = net.sim ? `<b>${people}</b> ${people === 1 ? 'player' : 'players'} online · <b>${bots}</b> AI` : '';
+  $('tally').innerHTML = net.sim ? `<b>${P.grenades}</b> grenades` : `<b>${s.stolen}</b> stolen · <b>${s.delivered}</b> sold · <b>${s.kos}</b> knockouts · <b>${s.booms}</b> explosions · <b>${P.grenades}</b> grenades`;
   $('who').textContent = AI.scripted ? 'A script' : c.by || 'The controller';
   $('lat').innerHTML = AI.scripted ? `<span class="bad">planner not reachable (${esc(AI.err)}), scripted words, the controller still works the pad</span>`
     : c.lat.length ? `controls <b>${ips(c).toFixed(1)}/s</b> · median <b>${ctlMs(c)} ms</b> · planner ${esc((AI.model || '').replace(/-\d{4}$/, ''))} <b>${med(AI.lat)} ms</b> · ${AI.calls} plans` : c.err || AI.err ? `<span class="bad">${esc(c.err || AI.err)}</span>` : 'waiting for the first answers';

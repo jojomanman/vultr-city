@@ -22,8 +22,9 @@ within 5 s) gives the old private city stepped in the browser, where the model p
   event's Wi-Fi is one IP). The world does not step while nobody is in it.
 - Wire: 30 binary snapshots a second (`sim.snapshot`, layout in the comment above it in sim.js: 17 B a player, 11 B a
   person, 20 B a car; who did not change since the last one sent is left out, a full one every second and on every
-  join), plus JSON text that no socket may miss: `{t:'roster', players:[[slot,id,name]], gone:[prop indexes]}` on every
-  join/leave and `{t:'ev', e:[...]}` with the sim's events (shots, hits, smashes, booms). A slow socket skips
+  join), plus JSON text that no socket may miss: `{t:'roster', players:[[slot,id,name,ai]], gone:[prop indexes]}` on every
+  join/leave and when a player hands the pad to the model or takes it back (`ai` 1 = the model plays: the pad upload says so;
+  the HUD and the tab title show "N players online · M AI" from it) and `{t:'ev', e:[...]}` with the sim's events (shots, hits, smashes, booms). A slow socket skips
   snapshots, never text.
 - Browser: a mirror. The same sim from the same seed, never stepped; `sim.apply(bytes)` keeps the last two samples of
   everything, `sim.blend(f)` draws one snapshot interval (33 ms) in the past between them (runs on ahead up to one interval when a snapshot is
