@@ -28,6 +28,7 @@
   #aim i:nth-child(1) { transform: translateY(calc(-3px - var(--gap))); } #aim i:nth-child(2) { transform: translateY(calc(3px + var(--gap))); }
   #aim i:nth-child(3) { transform: rotate(90deg) translateY(calc(-3px - var(--gap))); } #aim i:nth-child(4) { transform: rotate(90deg) translateY(calc(3px + var(--gap))); }
   #aim.hit { --c: #ff3b3b; }
+  #look { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); padding: 4px 10px; border-radius: 4px; background: rgba(0, 0, 0, .55); color: #fff; font: 13px system-ui, sans-serif; pointer-events: none; }
   #wheel { position: fixed; left: 50%; top: 50%; width: 340px; height: 340px; margin: -170px; border-radius: 50%; background: rgba(7, 8, 12, .55); backdrop-filter: blur(6px); pointer-events: none; }
   #wheel span { position: absolute; transform: translate(-50%, -50%); padding: 6px 10px; border-radius: 6px; color: var(--ink); white-space: nowrap; } #wheel span.on { background: var(--cyan); color: #07080c; } #wheel span.none { opacity: .35; }
   #stars { font-size: 20px; letter-spacing: 0.12em; color: rgba(255, 255, 255, 0.18); height: 24px; } #stars b { color: #ffd166; font-weight: 400; }
@@ -118,6 +119,7 @@
 
 <script type="module" src="main.js"></script>
 <div id="wheel" hidden></div>
+<div id="look" hidden>Click to look around · Esc frees the mouse</div>
 <div id="aim" hidden><i></i><i></i><i></i><i></i></div>
 </body>
 </html>

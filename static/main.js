@@ -266,8 +266,14 @@ addEventListener('blur', () => { keys.clear(); touch.held.clear(); });
    its own pointerId, so steering, shooting and looking around work at once. They write `touch`; input() folds it into the same pad. */
 const touch = { fw: 0, rt: 0, held: new Set() }, drag = new Map(), STICK_R = 56;
 canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && e.clientX > innerWidth / 2) drag.set(e.pointerId, e.clientX); });
+/* Mouse look: a click locks the pointer to the game so turning never stops at the screen edge; Esc gives it back (browser
+   default), and panels outside the canvas keep their normal cursor. The hint shows until the first lock ever. */
+const locked = () => document.pointerLockElement === canvas, look = $('look');
+look.hidden = !!localStorage.cityLook;
+canvas.addEventListener('click', e => { if (e.pointerType !== 'touch' && !locked()) canvas.requestPointerLock?.(); });
+document.addEventListener('pointerlockchange', () => { if (locked()) { localStorage.cityLook = 1; look.hidden = true; } });
 canvas.addEventListener('pointermove', e => {
-  if (e.pointerType !== 'touch') { if (e.buttons) gfx.orbit(e.movementX * 0.006); return; }
+  if (e.pointerType !== 'touch') { if ((e.buttons || locked()) && !wheel.open) gfx.orbit(e.movementX * 0.006); return; }
   const x = drag.get(e.pointerId);   // movementX is not reliable for touch on Safari
   if (x !== undefined) { drag.set(e.pointerId, e.clientX); gfx.orbit((e.clientX - x) * 0.006); }
 });
@@ -295,6 +301,7 @@ for (const b of document.querySelectorAll('#pads button')) {
   for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => touch.held.delete(b.dataset.b));
 }
 function touchOn() {   // a coarse pointer at load, else the first real touch: show the controls and hand the player the pad
+  look.hidden = true;
   if (document.body.classList.contains('touch')) return;
   document.body.classList.add('touch');
   if (sim.mode === 'ai') $('mode').click();
