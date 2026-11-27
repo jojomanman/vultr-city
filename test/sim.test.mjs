@@ -218,11 +218,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   face(Math.PI); pad.shoot = true; run(sim, 0.5); pad.shoot = false; pad.pick = ''; sim.step();
   check('an empty SMG is dropped for the pistol', P.weapon === 'pistol' && !P.guns.has('smg'), `${P.weapon}`);
   P.guns.add('rocket'); P.ammo.rocket = 5; pad.pick = 'rocket'; sim.step(); put(P, 0, 30); face(Math.PI);
-  const b0 = sim.stats.booms; let at = null; pad.shoot = true; sim.step(); pad.shoot = false;
+  const b0 = sim.stats.booms; let at = null; run(sim, 0.3); pad.shoot = true; sim.step(); pad.shoot = false;
   run(sim, 2.6, () => { const e = sim.events.find(e => e.type === 'boom'); if (e) { at = e; return false; } });
   check('rocket flies and goes off on what it meets', sim.stats.booms > b0 && at && P.z - at.z > 3, at ? `boom ${(P.z - at.z).toFixed(1)} m ahead` : 'no boom');
   pad.pick = 'sticky'; sim.step(); P.stickies = 2; P.throwable = 'sticky';
-  const c = sim.cars[1]; put(P, c.x, c.z - 4.5); face(0); run(sim, 0.3);
+  const c = sim.cars[1]; put(P, c.x, c.z - 3.5); face(0); run(sim, 0.3);
   tap('throw'); run(sim, 1.5);
   const s = sim.stickies[0];
   check('sticky bomb sticks to the car it lands on', s && s.on && s.on.car === c, s ? JSON.stringify(Object.keys(s.on || {})) : 'none');
@@ -235,14 +235,22 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   rc.body.setTranslation({ x: sx, y: 0.6, z: sz }, true); rc.body.setRotation(q, true); rc.body.setLinvel({ x: Math.sin(r.h) * 20, y: 0, z: Math.cos(r.h) * 20 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   let slow = false, top = 0; pad.throttle = 1; run(sim, 5, () => { slow ||= !!P.stunt?.slow; top = Math.max(top, rc.y); }); pad.throttle = 0;
   check('ramp jump scores a stunt and asks for slow motion', sim.stats.stunts >= 1 && P.score > 0 && slow, `stunts ${sim.stats.stunts}, score ${P.score}, top ${top.toFixed(1)} m, slow ${slow}`);
-  rc.body.setTranslation({ x: -84 + 1.9, y: 0.6, z: 20 }, true); rc.body.setRotation({ x: 0, y: 0, z: 0, w: 1 }, true); rc.body.setLinvel({ x: 0, y: 0, z: 5 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true); run(sim, 0.5);
+  for (const o of sim.cars) if (o !== rc) o.body.setTranslation({ x: 0, y: -50 - sim.cars.indexOf(o) * 5, z: 0 }, true), o.body.setEnabled(false);   // an empty West Ave
+  rc.body.setTranslation({ x: -84 - 1.9, y: 0.6, z: 30 }, true); rc.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true); rc.body.setLinvel({ x: 0, y: 0, z: -5 }, true); rc.body.setAngvel({ x: 0, y: 0, z: 0 }, true); run(sim, 0.5);
   pad.shoot = true; run(sim, 1.2); pad.shoot = false;
   check('fire in the rocket car boosts it', rc.speed > 18, `${(rc.speed * 3.6).toFixed(0)} km/h after 1.2 s`);
   pad.brake = 1; run(sim, 3); pad.brake = 0; const y0 = rc.y; top = 0; tap('punch'); run(sim, 1.5, () => { top = Math.max(top, rc.y); });
   check('punch in the rocket car hops it', top - y0 > 2.5, `+${(top - y0).toFixed(1)} m`);
   const pd = PADS[0], w = sim.peds.find(p => p.state === 'walk' && !p.rag); put(w, pd.x, pd.z); top = 0; run(sim, 2, () => { top = Math.max(top, w.y); });
   check('launch pad throws a person up as a ragdoll', top > 6, `peak ${top.toFixed(1)} m`);
-  check('snapshot carries the toys', (({ toys }) => toys && toys.stands.length === STANDS.length && JSON.stringify(toys).length < 2000)(sim.snapshot()));
+  P.stickies = 3; P.ammo.rocket = 4; P.weapon = 'rocket'; P.guns.add('rocket'); sim.stands[2].back = 9; rc.boost = 1;
+  const dv = new DataView(new ArrayBuffer(512)); let o = 0;
+  const wr = { u8: x => dv.setUint8(o++, x), i8: x => dv.setInt8(o++, x), i16: x => { dv.setInt16(o, x, true); o += 2; } };
+  sim.toys.write(wr); sim.toys.writePlayer(P, wr); const len = o; o = 0;
+  const m = await createSim(RAPIER, { solo: false }), Q = m.join('you');
+  const rd = { u8: () => dv.getUint8(o++), i8: () => dv.getInt8(o++), i16: () => { o += 2; return dv.getInt16(o - 2, true); } };
+  Q.weapon = 'rocket'; m.toys.read(rd); m.toys.readPlayer(Q, rd);
+  check('toys cross the wire: stands, boost, guns, ammo, stickies, score', o === len && m.stands[2].back > 0 && m.stands[1].back === 0 && m.cars[sim.cars.indexOf(rc)].boost > 0 && Q.guns.has('rocket') && Q.ammo.rocket === 4 && Q.stickies === 3 && Math.abs(Q.score - P.score) < 10, `${len} bytes`);
 }
 
 process.exit(failed ? 1 : 0);

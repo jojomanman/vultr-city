@@ -40,7 +40,7 @@ export function createToys(sim, R, k) {
   }
   function stick(P) {   // thrown like a grenade, but it sticks to the first car, person or surface and waits for its owner
     const sh = Math.sin(P.aim), ch = Math.cos(P.aim);
-    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(P.x + sh * 0.6, P.y + 1.5, P.z + ch * 0.6).setLinvel(sh * 8, 4.5, ch * 8).setCcdEnabled(true));
+    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(P.x + sh * 0.6, P.y + 1.5, P.z + ch * 0.6).setLinvel(sh * 7, 2.5, ch * 7).setCcdEnabled(true));   // flatter than a grenade: about 6 m, so it meets the car in front
     world.createCollider(R.ColliderDesc.cuboid(0.07, 0.04, 0.07).setMass(0.5).setFriction(1).setCollisionGroups(k.ragGroups), body);
     sim.stickies.push({ owner: P, body, on: null, x: P.x, y: P.y + 1.5, z: P.z }); P.stickies--; P.h = P.aim;
   }
@@ -141,22 +141,44 @@ export function createToys(sim, R, k) {
     say(`stunt jump: ${Math.round(dist)} m, ${s.t.toFixed(1)} s in the air${halves ? `, ${halves} half turns` : ''}${c.up > 0.6 ? '' : ', landed on the roof'}: ${score} points`);
     sim.events.push({ type: 'stunt', id: P.id, dist, air: s.t, score });
   }
-  /* The rocket car: fire boosts it for 1.2 s at 1.6 g along the nose (in the air too), punch is a spring that hops it 4 m. */
+  /* The rocket car: fire boosts it for 1.2 s at 1.6 g along the nose (in the air too), punch is a spring that hops it 4 m.
+     The hop tests ride height, not wheel contact: a stopped car falls asleep and then reports no contact. */
   function carPad(P, u) {
     const c = P.car;
     c.boostCd = (c.boostCd || 0) - DT;
     if (!c.toy) return;
     if (u.shoot && c.boostCd <= 0) { c.boost = BOOST.secs; c.boostCd = BOOST.every; sim.events.push({ type: 'launch', kind: 'boost', x: c.x, y: c.y, z: c.z }); }
     if (c.boost > 0) { const n = nose(c), m = c.body.mass() * BOOST.accel * DT; c.boost -= DT; c.body.applyImpulse({ x: n.x * m, y: n.y * m + m * 0.15, z: n.z * m }, true); }
-    if (u.punch && !c.hopped && wheels(c) >= 2) { const v = c.body.linvel(); c.body.setLinvel({ x: v.x, y: 9, z: v.z }, true); c.launched = sim.time; sim.events.push({ type: 'launch', kind: 'hop', x: c.x, y: c.y, z: c.z }); }
+    if (u.punch && !c.hopped && c.y - groundH(c.x, c.z) < c.T.clear + c.T.hy + 0.25) { const v = c.body.linvel(); c.body.wakeUp(); c.body.setLinvel({ x: v.x, y: 9, z: v.z }, true); c.launched = sim.time; sim.events.push({ type: 'launch', kind: 'hop', x: c.x, y: c.y, z: c.z }); }
     c.hopped = u.punch;
   }
   return {
     rocket, stick, detonate, carPad,
     step() { rocketStep(); stickyStep(); standStep(); padStep(); for (const P of sim.players) stuntStep(P); },
-    snapshot: r => ({   // rockets and stickies as x y z rows, stands as 1 = there, players' stunt state by id
-      rockets: sim.rockets.map(m => [r(m.x), r(m.y), r(m.z), r(Math.atan2(m.vx, m.vz))]), stickies: sim.stickies.map(s => [r(s.x), r(s.y), r(s.z)]),
-      stands: sim.stands.map(s => s.back > 0 ? 0 : 1), boost: sim.cars.filter(c => c.boost > 0).map(c => c.id),
-      stunts: Object.fromEntries(sim.players.filter(P => P.stunt).map(P => [P.id, P.stunt.slow ? 1 : 0])) }),
+    /* The wire (fable6's binary mirror, sim.js "the wire"): write appends, read consumes the same bytes in the same order with
+       the same u8/i8/i16 closures. World part once per snapshot, player part inside each player record. */
+    write({ u8, i8, i16 }) {
+      const pos = e => { i16(Math.round(e.x * 100)); i16(Math.round(e.y * 100)); i16(Math.round(e.z * 100)); };
+      u8(sim.rockets.length); for (const m of sim.rockets) { pos(m); i8(Math.round(Math.atan2(m.vx, m.vz) / Math.PI * 127)); }
+      u8(sim.stickies.length); for (const s of sim.stickies) pos(s);
+      u8(sim.stands.reduce((b, s, i) => b | (s.back > 0 ? 0 : 1) << i, 0));
+      const boosting = sim.cars.flatMap((c, i) => c.boost > 0 ? [i] : []); u8(boosting.length); boosting.forEach(u8);
+    },
+    read({ u8, i8, i16 }) {
+      const pos = () => ({ x: i16() / 100, y: i16() / 100, z: i16() / 100 });
+      sim.rockets = Array.from({ length: u8() }, () => { const m = pos(), a = i8() / 127 * Math.PI; return { ...m, vx: Math.sin(a) * ROCKET_V, vz: Math.cos(a) * ROCKET_V }; });
+      sim.stickies = Array.from({ length: u8() }, pos);
+      const there = u8(); sim.stands.forEach((s, i) => { s.back = there >> i & 1 ? 0 : 1; });
+      for (const c of sim.cars) c.boost = 0;
+      for (let n = u8(); n--;) sim.cars[u8()].boost = 1;
+    },
+    writePlayer(P, { u8, i16 }) {
+      u8(SLOTS.reduce((b, w, i) => b | (P.guns.has(w) ? 1 : 0) << i, 0)); i16(Math.min(32767, P.ammo[P.weapon] ?? -1)); u8(P.stickies);
+      u8((P.throwable === 'sticky' ? 1 : 0) | (P.stunt ? 2 : 0) | (P.stunt?.slow ? 4 : 0)); i16(Math.min(32767, Math.round(P.score / 10)));
+    },
+    readPlayer(P, { u8, i16 }) {
+      const guns = u8(), ammo = i16(), stickies = u8(), bits = u8(), score = i16() * 10;
+      Object.assign(P, { guns: new Set(SLOTS.filter((_, i) => guns >> i & 1)), ammo: ammo < 0 ? {} : { [P.weapon]: ammo }, stickies, throwable: bits & 1 ? 'sticky' : 'grenade', stunt: bits & 2 ? { slow: !!(bits & 4) } : null, score });
+    },
   };
 }

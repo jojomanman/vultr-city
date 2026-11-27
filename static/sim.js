@@ -693,6 +693,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   makeCar('sport', -79.4, 46, Math.PI, 'orange').toy = 'rocket';   // parked by the spawn: fire boosts it, punch hops it (toys.js)
   const toys = createToys(sim, R, { world, rnd, DT, explode, knock, blocked, groundH, local, say, hyp, everyone, provoke, GUNS, BLAST,
     groups: grp(G_WORLD, 0xffff), ragGroups: grp(G_RAG, G_WORLD | G_CAR) });
+  sim.toys = toys;   // the wire carries toys.write/read (world) and writePlayer/readPlayer (inside each player record)
   for (const c of sim.cars) if (!c.brain) applyControls(c, { handbrake: true });
   // fuel barrels in threes on the pavement edge, where traffic, parked cars and passers-by are all in reach
   for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]])
@@ -858,7 +859,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const row = p => [r(p.x), r(p.y), r(p.z), r(p.h), p.state, r(p.v), Math.round(p.hp), p.weapon || '', p.strike ? p.strike.type : '', p.car ? p.car.id : ''];
     return { t: r(sim.time), players: sim.players.map(p => [p.id, p.name, r(p.aim), ...row(p)]), peds: sim.peds.map(row),
       cars: sim.cars.map(c => { const q = c.body.rotation(); return [r(c.x), r(c.y), r(c.z), r(q.x), r(q.y), r(q.z), r(q.w), r(c.speed), r(c.damage)]; }),
-      barrels: sim.barrels.map(b => b.gone ? 0 : [r(b.x), r(b.y), r(b.z)]), toys: toys.snapshot(r) };   // events are per tick, a snapshot spans several: the server collects them
+      barrels: sim.barrels.map(b => b.gone ? 0 : [r(b.x), r(b.y), r(b.z)]) };   // events are per tick, a snapshot spans several: the server collects them
   };
   sim.describe = (P = sim.player) => {
     const c = P.car && P.state === 'driving' ? P.car : null, rel = o => ({ dist: Math.round(hyp(o.x - P.x, o.z - P.z)), dir: compass(o.x - P.x, o.z - P.z) });

@@ -9,6 +9,10 @@ plan as a live node graph, the live gamepad values and the control rate. "Play y
 - `static/controller0.js`: lane following for the traffic cars (the city's own drivers, never the player).
 - `static/world.js`, `actors.js`, `gfx.js`: the city, the cars and people (rigged glTF models under `static/models`,
   all CC0, sources and the retarget in `ASSETS.md`), the renderer and effects.
+- `static/toys.js`, `toysview.js`: the toys (Jonas 27 Nov 18:31 "Lots of toys"): weapon stands (shotgun, SMG, rocket
+  launcher, sticky bombs; respawn 25 s), rockets, sticky bombs (G throws, H sets off, they ride on the car they hit),
+  six steel stunt ramps (score + slow motion on this page only), four launch pads (people fly as ragdolls, cars hop 13 m/s),
+  the orange rocket car by the spawn (L boost, J spring hop). Weapon wheel: hold Tab + mouse, or 1-8. Sim side in node, view in three.
 - `static/main.js`, `index.html`: loop, keyboard, HUD, the plan graph and the three AI loops (plan, decide, control).
 - `app.py`, `driver.py`: backend that holds the Vultr key, makes the three model calls and bounds the spend.
 - `server/world.mjs`: the one shared city for multiplayer: the same `sim.js` in node with every visitor as a player
