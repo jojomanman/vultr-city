@@ -4,6 +4,7 @@ Runs the real app on a spare loopback port in this process so the model call can
 Run: .venv/bin/python test/app_test.py
 """
 import base64
+import io
 import json
 import math
 import os
@@ -119,6 +120,27 @@ ok("a stick for every option", all(isinstance(driver.pad_from({"driving": q is d
                                    for q in (driver.ON_FOOT, driver.IN_CAR) for i in range(3)))
 fwd = driver.pad_from({"driving": False, "h": 1.0}, {"move": "left", "aim": "slightly right", "button": "none"})[0]
 ok("left of the nose is +90 degrees; aim right is negative", abs(fwd["mx"] - math.sin(1.0 + math.pi / 2)) < 1e-3 and fwd["look"] < 0, fwd)
+
+class _Reply:
+    def __init__(self, top):
+        self.body = json.dumps({"choices": [{"logprobs": {"content": [{"top_logprobs": [{"token": k, "logprob": v} for k, v in top.items()]}]}}]}).encode()
+
+    def __enter__(self):
+        return io.BytesIO(self.body)
+
+    def __exit__(self, *a):
+        return False
+
+
+real_open = driver.urllib.request.urlopen
+q = driver.ON_FOOT["aim"]
+for name, top, want in [("unknown (H) -> hold", {"H": -0.1, "A": -6}, "hold"), ("A -> hard left", {"A": -0.1, "H": -5}, "hard left")]:
+    driver.urllib.request.urlopen = lambda req, timeout, top=top: _Reply(top)
+    p = driver._letters_one(fr, {}, "x", q, 1)
+    ok("jev letters: " + name, max(p, key=p.get) == want and abs(sum(p.values()) - 1) < 1e-6, p)
+driver.urllib.request.urlopen = lambda req, timeout: _Reply({"Z": -1})
+ok("jev letters: no option code at all -> error", _raises(driver._letters_one, fr, {}, "x", q, 1))
+driver.urllib.request.urlopen = real_open
 
 print("FAILED" if failed else "all passed")
 sys.exit(1 if failed else 0)

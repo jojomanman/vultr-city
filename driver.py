@@ -41,17 +41,18 @@ Reply with ONLY one JSON object, no prose:
 {"intent": "what the hands do now, max 10 words", "target": an id from cars, people, places or barrels, or "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW", or null, "verdict": "doing" | "done" | "failed", "why": "max 10 words"}
 verdict is about the active step: "doing" while it is under way, "done" when it is complete, "failed" when it cannot work (blocked, stuck, target gone, knocked out). In a car, drive along streets: aim at a compass heading with plenty of "open" metres, and only name an id when it is near and the way is free. To shoot or throw at someone, name them as target and say shoot or throw; a target with a larger dist than your weapon "reach" cannot be hit."""
 
+# "neutral" is what the hands do when the model answers "unknown": nothing.
 ON_FOOT = {
-    "move": {"instructions": "Which way should the move stick be held, relative to where the character faces?",
+    "move": {"instructions": "Which way should the move stick be held to carry out the current intent, relative to where the character faces?", "neutral": "centred",
              "criteria": ["forward", "forward-right", "right", "back-right", "back", "back-left", "left", "forward-left", "centred"]},
-    "aim": {"instructions": "Where should the aim stick go, to bring the aim onto the target?",
+    "aim": {"instructions": "Where should the aim stick go to bring the aim onto the target? Hold when the intent needs no aiming.", "neutral": "hold",
             "criteria": ["hard left", "left", "slightly left", "hold", "slightly right", "right", "hard right"]},
-    "button": {"instructions": "Which button should be held now?",
+    "button": {"instructions": "Which button should be held now to carry out the current intent? None when it is only walking.", "neutral": "none",
                "criteria": ["none", "run", "punch", "kick", "shoot", "throw", "jump", "enter", "swap"]}}
 IN_CAR = {
-    "steer": {"instructions": "How should the steering wheel be turned?", "criteria": ["hard left", "left", "straight", "right", "hard right"]},
-    "pedals": {"instructions": "Which pedal should be pressed?", "criteria": ["full throttle", "half throttle", "coast", "brake", "reverse"]},
-    "button": {"instructions": "Which button should be held now?", "criteria": ["none", "handbrake", "get out"]}}
+    "steer": {"instructions": "How should the steering wheel be turned to carry out the current intent?", "neutral": "straight", "criteria": ["hard left", "left", "straight", "right", "hard right"]},
+    "pedals": {"instructions": "Which pedal should be pressed to carry out the current intent?", "neutral": "coast", "criteria": ["full throttle", "half throttle", "coast", "brake", "reverse"]},
+    "button": {"instructions": "Which button should be held now?", "neutral": "none", "criteria": ["none", "handbrake", "get out"]}}
 MOVE_DEG = {"forward": 0, "forward-left": 45, "left": 90, "back-left": 135, "back": 180, "back-right": -135, "right": -90, "forward-right": -45}   # left of the nose is positive
 AIM = {"hard left": 1, "left": 0.6, "slightly left": 0.25, "hold": 0, "slightly right": -0.25, "right": -0.6, "hard right": -1}
 STEER = {"hard left": -1, "left": -0.5, "straight": 0, "right": 0.5, "hard right": 1}   # the wheel: positive is right
@@ -169,7 +170,7 @@ def _prompt(state, intent, q, codes, opts):
 
 
 def _letters_one(frame_b64, state, intent, q, timeout):
-    """One question in Imajev's trained "standard" prompt layout, one token out; option probabilities renormalised without "unknown"."""
+    """One question in Imajev's trained "standard" prompt layout, one token out; option probabilities renormalised, "unknown" counted as the neutral option."""
     opts = list(q["criteria"])
     codes = [chr(65 + i) for i in range(len(opts) + 1)]
     body = {"max_tokens": 1, "temperature": 0, "logprobs": True, "top_logprobs": 20, "chat_template_kwargs": {"enable_thinking": False},
@@ -179,9 +180,10 @@ def _letters_one(frame_b64, state, intent, q, timeout):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         top = json.load(r)["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
     lp = {t["token"].strip(): t["logprob"] for t in top}
-    if not any(c in lp for c in codes[:-1]):
+    if not any(c in lp for c in codes):
         raise ValueError(f"no option code in the top logprobs: {list(lp)[:5]}")
     w = {o: math.exp(lp.get(c, -30) / JEV_T) for c, o in zip(codes, opts)}
+    w[q["neutral"]] += math.exp(lp.get(codes[-1], -30) / JEV_T)   # "unknown": hands off rather than a guess
     total = sum(w.values())
     return {o: v / total for o, v in w.items()}
 

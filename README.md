@@ -3,23 +3,26 @@
 Our own open-world crime sandbox in the browser (three.js + Rapier physics): one neon coast block at dusk
 where you walk, fight and shoot people, pull drivers out of cars, steal them and drive. By default a vision model
 on Vultr Serverless Inference plays it as a cartoon villain with its own motive; the panel shows what it sees, its
-motive, goal, intent, the live gamepad values and the latency. "Play yourself" hands the same gamepad to you.
+plan as a live node graph, the live gamepad values and the control rate. "Play yourself" hands the same gamepad to you.
 
 - `static/sim.js`: the whole game without rendering (physics, cars, people, fights, guns, grenades and explosions, the one gamepad `sim.pad`); runs in node.
-- `static/pilot.js`: the fast half of the AI player: intent in, gamepad values out, 60 times a second.
 - `static/controller0.js`: lane following for the traffic cars (the city's own drivers, never the player).
 - `static/world.js`, `actors.js`, `gfx.js`: the city, the cars and people (rigged glTF models under `static/models`,
   all CC0, sources in `ASSETS.md`), the renderer and effects.
-- `static/main.js`, `index.html`: loop, keyboard, HUD, the model's intent loop.
-- `app.py`, `driver.py`: backend that holds the Vultr key, calls the model and bounds the spend.
+- `static/main.js`, `index.html`: loop, keyboard, HUD, the plan graph and the three AI loops (plan, decide, control).
+- `app.py`, `driver.py`: backend that holds the Vultr key, makes the three model calls and bounds the spend.
 
-Who does what (Jonas 27 Nov: no autodrive, native controls only): about every 1.5 s the model answers with an intent
-`{motive, goal, stick, speed, press, why}`: `stick` is a car, person or place id (straight at it) or a compass point,
-`speed` is km/h in a car or walk/run on foot, `press` is one button (`punch`, `kick`, `shoot`, `throw`, `jump`, `enter_exit`,
-`handbrake`, `swap`). `pilot.js` holds that intent on the pad (throttle, brake, steer, move stick, aim stick, buttons).
-It has no map, no route and no aim lock: it sees the bearing of the one thing the model named, three wall rays and its
-own speed, and a bullet is a straight ray along the aim with recoil. Which street to take is the model's call
-(`open` metres to N/E/S/W and the map image are what it gets). `GAINS` in `pilot.js` are the tuning numbers.
+Who does what (Jonas 27 Nov: no autodrive, native controls only; plans on three levels): the Vultr vision model plans
+(`api/plan`: L1 goal + motive, lives about 60 s, and L2 steps, 3 to 5; re-planned when the steps run out, a step fails,
+something big happens or 60 s pass) and states the L3 intent about every 2 s (`api/decide`: words, a target id, and a
+verdict on the active step: doing / done / failed). It never writes stick values. The controller is a Jev decision
+model (`api/control`, Imajev-4B on a llama-server at `CITY_JEV_URL`, HUD label "Jev on PC (test)"): three one-token
+multiple-choice questions per frame (on foot: move stick in 8 directions relative to the nose, aim stick, button; in a car:
+steer, pedals, button), the top option of each becomes the pad (`driver.pad_from`), the browser holds it until the next
+answer and lets go of tapped buttons (enter, swap, throw, jump) after 0.15 s. Nothing else writes the pad in AI mode: no
+steering law, aim lock or route. It senses `sim.sense(target)`: bearing off the nose and the aim, distance, free metres on four
+sides, own state. Without `CITY_JEV_URL`, or when Jev fails, the fastest Vultr model answers the same three questions
+in one JSON (HUD "<model> (Jev offline)"). The HUD shows control inputs per second and the median latency.
 
 What explodes: a grenade (2.2 s fuse, lands about 13 m ahead), a red fuel barrel that is shot, rammed or caught in a
 blast, and any car damaged to 100 % (burns 4 s first). A blast throws people and cars and sets off barrels in reach.
