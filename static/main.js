@@ -342,6 +342,22 @@ function graph(now) {
     <path class="edge" d="M189,${yc + 22} V${yp}" marker-end="url(#ar)"/>
     ${box('pad', 66, yp, 246, 22, '')}<text id="gpad" class="padt" x="74" y="${yp + 15}"></text></svg>`;
 }
+/* A wailing siren whose loudness follows the nearest police car on a call: the chase heard before it is seen.
+   Browsers start audio only after a key or a touch, so the first one builds it. */
+let audio = null;
+addEventListener('pointerdown', startAudio); addEventListener('keydown', startAudio);
+function startAudio() {
+  if (audio) return;
+  const ctx = new AudioContext(), osc = ctx.createOscillator(), lfo = ctx.createOscillator(), depth = ctx.createGain(), band = ctx.createBiquadFilter(), gain = ctx.createGain();
+  osc.type = 'sawtooth'; osc.frequency.value = 950; lfo.frequency.value = 0.3; depth.gain.value = 350; band.type = 'bandpass'; band.frequency.value = 1100; gain.gain.value = 0;
+  lfo.connect(depth).connect(osc.frequency); osc.connect(band).connect(gain).connect(ctx.destination); osc.start(); lfo.start();
+  audio = { ctx, gain };
+}
+function siren() {
+  if (!audio) return;
+  const P = sim.player, d = Math.min(...sim.cars.filter(c => c.police && !c.off && c.driver?.cop).map(c => Math.hypot(c.x - P.x, c.z - P.z)), 1e9);
+  audio.gain.gain.setTargetAtTime(0.09 * Math.max(0, 1 - d / 140) ** 2, audio.ctx.currentTime, 0.2);
+}
 const ips = c => c.stamps.length / 10, ctlMs = c => med(c.lat);
 function hud() {
   const P = sim.player, s = sim.stats, now = performance.now(), c = AI.ctl;
@@ -360,6 +376,10 @@ function hud() {
   const g = $('gpad'), r = $('gctl');
   if (g) g.textContent = padText();
   if (r) r.textContent = c.lat.length ? `${ips(c).toFixed(1)} inputs/s` : '';
+  const w = P.wanted, stars = w?.stars || 0;
+  $('stars').className = w?.seen ? 'seen' : '';
+  $('stars').innerHTML = stars ? `<b>${'★'.repeat(stars)}</b>${'★'.repeat(5 - stars)}<small>${w.seen ? 'seen' : `lose them ${Math.ceil(w.cool)} s`}</small>` : '';
+  siren();
   $('feed').innerHTML = sim.feed.slice(-4).reverse().map(f => `<li>${esc(f.text)}</li>`).join('');
 }
 

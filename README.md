@@ -6,6 +6,13 @@ on Vultr Serverless Inference plays it as a cartoon villain with its own motive;
 plan as a live node graph, the live gamepad values and the control rate. "Play yourself" hands the same gamepad to you.
 
 - `static/sim.js`: the whole game without rendering (physics, cars, people, fights, guns, grenades and explosions, the one gamepad `sim.pad`); runs in node.
+- `static/police.js`: the wanted level, one per player, and the police. A crime (`sim.crime(P, kind, x, z)`, kinds and
+  heat in `CRIMES`) counts at once if a cop or the helicopter sees the spot, else when a witness phones it in (the
+  `cops_called` event); heat sets 1-5 stars: cops on foot, a patrol car, a second car that cuts in front + a roadblock
+  with a spike strip, a helicopter with a searchlight, armored SUVs with rifles. Escape: out of sight the cooldown runs
+  (fast outside the search circle), or a respray at the Paint shop; knocked out while wanted = busted. All units come
+  from a pool parked under the map, so the wire's arrays never change length; police state rides at the end of each
+  snapshot (`sim.policeWire`). HUD: stars, "seen", the minimap with the search circle, a siren that gets louder.
 - `static/controller0.js`: lane following for the traffic cars (the city's own drivers, never the player).
 - `static/world.js`, `actors.js`, `gfx.js`: the city, the cars and people (rigged glTF models under `static/models`,
   all CC0, sources and the retarget in `ASSETS.md`), the renderer and effects.
@@ -163,6 +170,7 @@ Run: `.venv/bin/python app.py` (127.0.0.1:8620, `CITY_HOST`/`CITY_PORT`). Live o
 https://70-34-215-60.sslip.io/city/ (deploy the committed HEAD with `/opt/agent/projects/demos/deploy.sh city`).
 Install or redeploy on a fresh VM, as root from this directory: `VULTR_INFERENCE_KEY=... sh install.sh`
 (again without the key = update the code and restart).
+<<<<<<< HEAD
 Vehicles besides cars (`static/vehicles.js` draws them; `kind` in `CAR_TYPES` picks the physics): two motorbikes by the
 hotel side street (same raycast vehicle, tyres as paired rays; leans into turns on screen; get-on = sit down onto the
 seat 0.65 s, get-off = 0.45 s, thrown over the bars in a crash above ~16 km/h of sudden speed change), a speedboat beside
@@ -172,6 +180,9 @@ climb, Shift drop, nothing = slow sink so letting go lands it; out only on the g
 loose debris and barrels). All are players' vehicles in multiplayer (per-player pad, same `sim.cars` rows in the
 snapshot) and the AI uses them through the same car pad (`sim.sense` adds `alt` in the helicopter).
 Tests: `node test/sim.test.mjs`, `node test/vehicles.test.mjs` and `.venv/bin/python test/app_test.py`. Browser: `scenes/vehicles.js` (with `?human=1`).
+=======
+Tests: `node test/sim.test.mjs`, `node test/police.test.mjs` and `.venv/bin/python test/app_test.py`.
+>>>>>>> p-wanted
 Browser runs need a GPU, so they happen on crib-pc (copy `test/shoot.js` and `test/scenes/` to `C:\ai\city`):
 `node shoot.js <url> out\<name> 1920x1080 scenes\play.js [video]`; `play.js` = the model plays 80 s, `look.js` = fixed
 stills, `first.js` = smoke run, `boom.js` = a human on the keys blows up a car and the fuel barrels (run it with
