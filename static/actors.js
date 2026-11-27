@@ -123,11 +123,19 @@ const kit = [];   // [{ scene, clips, k }] per look; the Mannequin has no clips 
 const rig = new GLTFLoader();
 const GUN = { pistol: [0.04, 0.12, 0.2], rifle: [0.06, 0.1, 0.8] };
 const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1f, roughness: 0.5, metalness: 0.6 });
-/* A box gun held in the hand slot: slide/barrel along the bone's +Y (the way the character's grip points), grip below. */
+/* A box gun held in the hand slot: barrel built along +Y, turned to the hand slot's -X, which is where the aiming pose points. */
 function gunMesh(kind) {
   const [w, h, l] = GUN[kind], g = new THREE.Group(), box = (x, y, z, px, py, pz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x, y, z), gunMat); m.position.set(px, py, pz); m.castShadow = true; g.add(m); };
   box(w, l, h, 0, l / 2, 0); box(w * 0.9, h * 1.2, w * 1.3, 0, -h * 0.5, -w * 0.4);
+  g.rotation.z = -Math.PI / 2;
   return g;
+}
+
+/* The mannequin has no handslotr bone: give it a child of its hand posed like the other characters' slot. */
+function slotOn(handBone) {
+  const ref = kit[0].scene.getObjectByName('handslotr'), slot = new THREE.Group();
+  slot.position.copy(ref.position); slot.quaternion.copy(ref.quaternion); slot.scale.copy(ref.scale); handBone.add(slot);
+  return slot;
 }
 
 function pedView(p, scene) {
@@ -139,7 +147,7 @@ function pedView(p, scene) {
   });
   const root = new THREE.Group(), s = look.k * (0.95 + 0.1 * r());
   model.scale.setScalar(s); root.add(model); scene.add(root);
-  const hand = model.getObjectByName('handslotr'), act = {};
+  const hand = model.getObjectByName('handslotr') || slotOn(model.getObjectByName('handr')), act = {};
   for (const c of look.clips) act[c.name] = mixer.clipAction(c);
   let gun = null, cur = null, key = '', lastStrike = null, wasRag = false, punches = 0, ph = r() * 6, lx = p.x, lz = p.z, sp = 0;
   const forward = new THREE.Vector3(), qT = new THREE.Quaternion();
