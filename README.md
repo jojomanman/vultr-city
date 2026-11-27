@@ -120,6 +120,13 @@ State 27 Nov 18:15 (round 5, live = master ca6d030):
   stays as it is (there is no local controller). The reply carries `rate` and `pages`; the page paces itself to `rate`
   and shows "controls x/s of this page's y/s share (n playing)" plus the model on the controls. Jev gets the bare state
   line and examples: with p-ai2's options the prompt is 6047 tokens and its slots hold 4096.
+- Jev GPU on demand (`gpu.py`, Jonas 27 Nov 20:15 "boot up when players enter"): while anyone is in the city, one Vultr
+  A16 runs Imajev-4B Q8_0 on llama.cpp CUDA (cloud-init in gpu.py, port 8080 open only to this VM, per-instance key);
+  once it is healthy it comes first on the controls (`Jev GPU`, 8 lanes, GPU_HZ over all pages), then the chain above.
+  Destroyed after 20 min with nobody in the city. One instance at most (tag `jev-gpu`), 6 h a day, 30 min back-off on
+  any error, kill switch `/etc/vultr-city-gpu.off`; key = root-only /etc/vultr-city-gpu.key via LoadCredential (copied
+  by demos/deploy.sh). Log with cost estimates: runs/gpu.log; `python3 gpu.py status`. Tests: `python3 test/gpu_test.py`
+  (fake API + clock; `GPU_TEST_IP=70.34.195.221` on the VM health-checks the real Jev CPU server).
 - Round 7 (27 Nov 19:12-20:05): merged p-ragdoll, p-vehicles, p-toys, p-wanted, p-ai2. Step cost on the VM 2.42 ms (the
   slow step seen before was the VPS CPU cap). Test server on the VM: unpack `git archive HEAD` somewhere and
   `systemd-run --unit <name> -p EnvironmentFile=/etc/vultr-city.env /bin/sh -c "CITY_PORT=8621 exec /opt/vultr-city/.venv/bin/python app.py"`
