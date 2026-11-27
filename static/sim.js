@@ -1353,7 +1353,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     return true;
   };
   sim.say = say;
-  sim.resolve = resolve; sim.clearLine = clearLine;   // ego.js: route and target for the AI's map and state line
+  sim.resolve = resolve; sim.clearLine = clearLine; sim.door = door;   // ego.js: route and target for the AI's map and state line
   sim.knock = knock; sim.explode = explode;   // for tests and the world server: a hit or a blast without staging one
   const police = { rnd, say, makePed, makeCar, move, halt, face, fire, startStrike, seat, unseat, unrag, place, clearLine, local, applyControls, pedBrain };
   addPolice(sim, police);   // last, so the city's own random layout is the same with or without it
