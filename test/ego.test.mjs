@@ -7,7 +7,7 @@ await RAPIER.init();
 let failed = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${detail}`); if (!ok) failed++; };
 const run = (sim, ego, key, secs, each) => { for (let i = 0; i < secs * 60; i++) { each && each(i); sim.step(); ego.track(key); } };
-const LINE = /^(foot, (fists|pistol|rifle) in hand|car) \| free \d+ \d+ \d+ \| rays \d+:( \d+(\.\d)?){8} \| v \d+\.\d \| turning (no|(left|right) \d+) \| (blocked_ahead [a-z ]+ \| )?(ok|STUCK \d+ s|LOOP(, STUCK \d+ s)?) \| (route none|route (ahead|(slightly |hard |behind )?(left|right) \d+ deg), \d+ m, (closing|not closing)) \| turn_needed_deg -?\d+ \| .+$/;
+const LINE = /^(foot, (fists|pistol|rifle) in hand|car) \| free \d+ \d+ \d+ \| rays \d+ m: ahead [\d.]+(, [a-z-]+ [\d.]+){7} \| v \d+\.\d \| turning (no|(left|right) \d+) \| (blocked_ahead [a-z ]+ \| )?(ok|STUCK \d+ s|LOOP(, STUCK \d+ s)?) \| (route none|route (ahead|(slightly |hard |behind )?(left|right) \d+ deg), \d+ m, (closing|not closing)) \| turn_needed_deg -?\d+ \| .+$/;
 const put = (sim, x, z) => { const P = sim.player; P.body.setTranslation({ x, y: P.y + 0.05, z }, true); P.body.setLinvel({ x: 0, y: 0, z: 0 }, true); sim.step(); };
 const face = (P, x, z) => { P.aim = Math.atan2(x - P.x, z - P.z); };
 const hold = (sim, x, z, run) => { const P = sim.player, d = Math.hypot(x - P.x, z - P.z) || 1; sim.pad.mx = (x - P.x) / d; sim.pad.mz = (z - P.z) / d; sim.pad.run = run; face(P, x, z); };

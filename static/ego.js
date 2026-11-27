@@ -249,7 +249,7 @@ export function createEgo(sim) {
     const B = body(), g = ego.target, wp = ego.route[0];
     const r = wp ? rel(wp.x, wp.z, B) : null, turn = Math.round((ego.turn || 0) / 10) * 10;
     return [B.c ? 'car' : `foot, ${sense.weapon} in hand`, `free ${sense.free.ahead} ${sense.free.left} ${sense.free.right}`,
-      `rays ${Math.round(ego.view)}: ${ego.rays.map(metres).join(' ')}`,
+      `rays ${Math.round(ego.view)} m: ${ego.rays.map((d, i) => `${RAYS[i]} ${metres(d)}`).join(', ')}`,   // each named: unnamed, flash read the first number as ahead
       `v ${(ego.speed ?? 0).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
       ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
       want(intent, B, g, sense)].join(' | ');
