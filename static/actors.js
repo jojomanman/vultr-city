@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from './vendor/addons/BufferGeometryUtils.js';
 import { GLTFLoader } from './vendor/addons/GLTFLoader.js';
 import { clone as skeletonClone } from './vendor/addons/SkeletonUtils.js';
-import { CAR_TYPES, DANCE, mulberry } from './sim.js';
+import { CAR_TYPES, DANCE, groundH, mulberry } from './sim.js';
 import { vehicleView } from './vehicles.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -281,11 +281,35 @@ function dressed(skin, look) {
 /* Who a ped is, from its seed. A player is always the same man, so he is found at a glance: you in a red jacket, the
    others in the shared city each in the colour of their slot. */
 const JACKETS = [0x22e6ff, 0xff2d95, 0xf0c020, 0x30c060, 0xf08030, 0x9050e0, 0xf0f0f0, 0x3a6ae0];
+const jacket = (p, me) => me ? 0xb01218 : JACKETS[p.slot % JACKETS.length];
 function casting(p, me) {
   const r = mulberry(p.seed), pick = a => a[Math.floor(r() * a.length)];
-  if (p.isPlayer) return { body: 'male', tone: 1, hair: ['SimpleParted'], tint: 0x0e0c0b, top: me ? 0xb01218 : JACKETS[p.slot % JACKETS.length], legs: 0x16171b, shoes: 0xe8e6e1, sleeves: true, size: 1 };
+  if (p.isPlayer) return { body: 'male', tone: 1, hair: ['SimpleParted'], tint: 0x0e0c0b, top: jacket(p, me), legs: 0x16171b, shoes: 0xe8e6e1, sleeves: true, size: 1 };
   const body = pick(BODIES);
   return { body, tone: r() < 0.5 ? 0 : 1, hair: pick(CAST[body]), tint: pick(HAIR_TINT), top: pick(TOPS), legs: pick(LEGS), shoes: pick(SHOES), sleeves: r() < 0.5, size: 0.95 + 0.08 * r() };
+}
+
+/* What sets a player apart from the crowd (Jonas 22:41 "Make the players distinguishable from npcs / And color match"):
+   a ring on the ground and a name over the head, both in the jacket's colour; a model at the controls reads "AI". */
+function playerMark(q, me, scene) {
+  const col = new THREE.Color(jacket(q, me)), ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, depthWrite: false }));
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const tex = new THREE.CanvasTexture(cv), tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  tag.scale.set(1.6, 0.4, 1); tag.renderOrder = 10; scene.add(ring, tag);
+  let text = '';
+  return {
+    step() {
+      const t = me ? 'you' : `${q.name}${q.ai ? ' · AI' : ''}`, c = q.state === 'driving' && q.car, o = c || (q.rag ? q.rag[0].translation() : q);
+      if (t !== text) {
+        text = t; const g = cv.getContext('2d'); g.clearRect(0, 0, 256, 64); g.font = 'bold 34px system-ui, sans-serif'; g.textAlign = 'center';
+        g.fillStyle = 'rgba(7,8,12,0.7)'; g.fillRect(128 - g.measureText(t).width / 2 - 12, 8, g.measureText(t).width + 24, 48);
+        g.fillStyle = `#${col.getHexString()}`; g.fillText(t, 128, 45); tex.needsUpdate = true;
+      }
+      ring.visible = !c; ring.position.set(o.x, groundH(o.x, o.z) + 0.05, o.z);
+      tag.position.set(o.x, o.y + (c ? c.T.hy + 1.2 : 2.2), o.z);
+    },
+    remove() { scene.remove(ring, tag); tex.dispose(); },
+  };
 }
 
 /* The heavy build as a morph target of the body itself (Jonas 27 Nov "fat"): every vertex moves out along its normal by
@@ -475,9 +499,9 @@ export async function createActors(scene, sim, glow) {
   }
   const people = new Map(sim.peds.map(p => [p, pedView(p, scene)])), views = [...sim.cars.map(c => c.kind === 'car' ? carView(c, scene, glow) : vehicleView(c, scene, glow, PAINT[c.color])), ...people.values()], mine = new Map();   // player -> view: in the shared city players come and go
   return Object.assign((dt, cam) => {
-    for (const q of sim.players) if (!mine.has(q)) mine.set(q, pedView(q, scene, q === sim.player));
-    for (const [q, v] of mine) if (!sim.players.includes(q)) { scene.remove(v.root); mine.delete(q); }
+    for (const q of sim.players) if (!mine.has(q)) mine.set(q, Object.assign(pedView(q, scene, q === sim.player), { mark: playerMark(q, q === sim.player, scene) }));
+    for (const [q, v] of mine) if (!sim.players.includes(q)) { scene.remove(v.root); v.mark.remove(); mine.delete(q); }
     for (const v of views) v(dt, cam);
-    for (const v of mine.values()) v(dt, cam);
+    for (const v of mine.values()) { v(dt, cam); v.mark.step(); }
   }, { handOf: p => people.get(p)?.lhand });   // a dog walker's leash hand (specialsview.js)
 }
