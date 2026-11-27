@@ -98,9 +98,9 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const tFight = until(sim, 90, () => { const intent = fly.i = (n++ % 90 ? fly.i : { stick: foe.id, speed: 'run', press: n % 180 < 90 ? 'punch' : 'kick' }); Object.assign(sim.pad, pilot(sim.sense(intent.stick), intent, mem)); return foe.hp <= 0; });
   check('pilot chases a person down and knocks them out with fists', foe.hp <= 0 && foe.rag && sim.cash === cashF + carried, `${tFight.toFixed(1)} s, ${Math.hypot(foe.x - P.x, foe.z - P.z).toFixed(0)} m apart`);
   const mark = sim.peds.filter(p => !p.rag && p.state !== 'driving').map(p => ({ p, d: Math.hypot(p.x - P.x, p.z - P.z) })).sort((a, b) => a.d - b.d)[0].p, kos = sim.stats.kos, shots = sim.stats.shots;
-  P.body.setTranslation({ x: -82, y: 0.2, z: -30 }, true); mark.body.setTranslation({ x: -80, y: 0.2, z: -21 }, true); mark.state = 'walk'; sim.step();   // both out on West Ave: a free line of fire
+  P.body.setTranslation({ x: -82, y: 0.2, z: -30 }, true); mark.body.setTranslation({ x: -80, y: 0.2, z: 2 }, true); mark.state = 'walk'; sim.step();   // both out on West Ave: a free line of fire, 32 m apart = out of the pistol's reach
   const tShoot = fly({ stick: mark.id, press: 'shoot' }, 15, () => sim.stats.kos > kos);
-  check('pilot swings the aim onto a person and shoots them down', mark.hp <= 0 && sim.stats.shots - shots >= 2, `${tShoot.toFixed(1)} s, ${sim.stats.shots - shots} rounds`);
+  check('pilot closes to gun reach, swings the aim onto a person and shoots them down', mark.hp <= 0 && sim.stats.shots - shots >= 2 && sim.stats.shots - shots <= 8 && P.z > -27, `${tShoot.toFixed(1)} s, ${sim.stats.shots - shots} rounds, walked ${(P.z + 30).toFixed(0)} m`);
   run(sim, 24);
   check('knocked-out person gets up again', !foe.rag && foe.state !== 'down');
   const d = sim.describe();
