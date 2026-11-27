@@ -28,7 +28,7 @@ const Grade = {
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec2 d = vUv - 0.5; float r2 = dot(d, d);
-      vec3 c = vec3(texture2D(tDiffuse, vUv - d * r2 * 0.012).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv + d * r2 * 0.012).b);
+      vec3 c = vec3(texture2D(tDiffuse, vUv - d * r2 * 0.004).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv + d * r2 * 0.004).b);
       c *= 1.0 - 0.75 * r2;
       float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
       c = mix(vec3(l), c, 1.1) * mix(vec3(0.9, 1.0, 1.12), vec3(1.07, 1.0, 0.93), smoothstep(0.0, 0.7, l));
@@ -67,7 +67,7 @@ function particles(scene, n, additive) {
 
 export async function createGfx(canvas, sim) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(58, 1, 0.3, 900), mirrorCam = new THREE.PerspectiveCamera();
   camera.layers.enable(1);
@@ -75,9 +75,10 @@ export async function createGfx(canvas, sim) {
   sky.mapping = THREE.EquirectangularReflectionMapping;
   scene.background = sky; scene.environment = sky;
   scene.backgroundRotation.y = scene.environmentRotation.y = SKY_TURN;
-  scene.backgroundIntensity = 0.85; scene.environmentIntensity = 0.75;
-  scene.fog = new THREE.FogExp2(0x6b4a52, 0.0042);
-  const sun = new THREE.DirectionalLight(0xffa868, 3.2);
+  // Dusk rather than full sunset light: the sky stays bright enough to read shapes, the neon and windows carry the street.
+  scene.backgroundIntensity = 0.5; scene.environmentIntensity = 0.42;
+  scene.fog = new THREE.FogExp2(0x3b2c44, 0.0036);
+  const sun = new THREE.DirectionalLight(0xff9a5c, 2.0);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -60; sun.shadow.camera.right = sun.shadow.camera.top = 60; sun.shadow.camera.near = 1; sun.shadow.camera.far = 400;
   sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05;
   scene.add(sun, sun.target);
@@ -87,7 +88,7 @@ export async function createGfx(canvas, sim) {
   const world = buildWorld(scene, sim.map, U), actors = createActors(scene, sim, world.glow);
   const sparks = particles(scene, 500, true), smoke = particles(scene, 500, false);
 
-  let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0;
+  let Q, name, composer, grade, mirror = null, time = 0, camH = sim.player.h, orbit = 0, free = 0, shake = 0, photo = false;
   const size = new THREE.Vector2(), focus = new THREE.Vector3(sim.player.x, 1, sim.player.z), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
@@ -105,7 +106,7 @@ export async function createGfx(canvas, sim) {
     composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: Q.msaa }));
     composer.addPass(new RenderPass(scene, camera));
     if (Q.ao) { const ao = new GTAOPass(scene, camera, size.x, size.y); ao.blendIntensity = 0.85; ao.updateGtaoMaterial({ radius: 0.7, distanceExponent: 1.5, thickness: 1.2, scale: 1.1, samples: 12 }); composer.addPass(ao); }
-    composer.addPass(new UnrealBloomPass(size.clone(), 0.5, 0.55, 1.0));
+    composer.addPass(new UnrealBloomPass(size.clone(), 0.34, 0.5, 1.15));
     composer.addPass(grade = new ShaderPass(Grade));
     composer.addPass(new OutputPass());
     composer.setSize(canvas.clientWidth, canvas.clientHeight);   // passes are sized here, in device pixels
@@ -115,6 +116,7 @@ export async function createGfx(canvas, sim) {
 
   const inBuilding = (x, z) => sim.map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + 0.4 && Math.abs(z - b.z) < b.d / 2 + 0.4);
   function moveCamera(dt) {
+    if (photo) return;
     const P = sim.player, car = P.state === 'driving' ? P.car : null, human = sim.mode === 'human';
     const want = car ? car.h : P.h, turn = Math.atan2(Math.sin(want - camH), Math.cos(want - camH));
     free = Math.max(0, free - dt);
@@ -181,6 +183,8 @@ export async function createGfx(canvas, sim) {
     render, setQuality, get quality() { return name; }, get heading() { return camH + orbit; },
     orbit(dx) { if (sim.mode === 'human' && sim.player.state !== 'driving') camH -= dx; else orbit -= dx; free = 1.5; },
     resize() { setQuality(name); },
+    /* A fixed camera for stills (the screenshot runner uses it); photo() hands the camera back to the chase. */
+    photo(pos, look, fov = 45) { photo = !!pos; if (photo) { camera.position.set(...pos); focus.set(...look); camera.fov = fov; camera.updateProjectionMatrix(); camera.lookAt(focus); } },
     snap(ctx, w, h) { ctx.drawImage(canvas, 0, 0, w, h); },   // only valid right after render(): the buffer is not preserved
   };
 }

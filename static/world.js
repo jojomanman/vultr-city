@@ -43,7 +43,7 @@ function groundMaterial(U) {
       vec2 P = vWp.xz;
       float grain = vn(P * 38.0), blot = fbm(P * 0.35);
       float side = smoothstep(0.05, 0.11, vWp.y), sand = smoothstep(${(RAIL_Z + 0.3).toFixed(1)}, ${(RAIL_Z + 1.6).toFixed(1)}, P.y);
-      vec3 col = vec3(0.036, 0.038, 0.044) * (0.7 + 0.6 * grain) * (0.75 + 0.5 * blot);
+      vec3 col = vec3(0.05, 0.052, 0.058) * (0.7 + 0.6 * grain) * (0.75 + 0.5 * blot);
       float dH = min(abs(P.y - 48.), abs(P.y + 48.)), dV = min(abs(P.x), min(abs(P.x - 84.), abs(P.x + 84.)));
       bool inH = dH < 7.5 && abs(P.x) < 91.5, inV = dV < 7.5 && abs(P.y) < 55.5;
       float paint = 0.; vec3 pc = vec3(0.62);
@@ -62,12 +62,12 @@ function groundMaterial(U) {
       col = mix(col, pave, side);
       col = mix(col, vec3(0.5, 0.4, 0.28) * (0.75 + 0.5 * grain), sand);
       gPuddle = smoothstep(0.50, 0.66, fbm(P * 0.17 + 3.)) * (1. - sand) * uWet;
-      gMirror = (1. - sand) * mix(0.55, 1.0, gPuddle) * mix(1.0, 0.4, side) * uWet;
+      gMirror = (1. - sand) * mix(0.2, 1.0, gPuddle) * mix(1.0, 0.3, side) * uWet;   // damp asphalt glints, only puddles mirror
       diffuseColor.rgb = col * mix(1.0, 0.55, gPuddle);`)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(mix(0.42, 0.62, side), 0.06, gPuddle); roughnessFactor = mix(roughnessFactor, 0.95, sand);`)
       .replace('#include <opaque_fragment>', /* glsl */`
       vec4 rc = uReflM * vec4(vWp.x, 0.0, vWp.z, 1.0);
-      vec2 ruv = rc.xy / rc.w + (vec2(vn(vWp.xz * 9.), vn(vWp.xz * 9. + 5.)) - 0.5) * 0.02 * (1. - gPuddle);
+      vec2 ruv = rc.xy / rc.w + (vec2(vn(vWp.xz * 31.), vn(vWp.xz * 31. + 5.)) - 0.5) * 0.014 * (1. - gPuddle);
       vec3 V = normalize(cameraPosition - vWp);
       float smear = mix(0.035, 0.004, gPuddle);   // rough wet asphalt stretches lights towards the viewer
       vec3 refl = vec3(0.);
@@ -94,24 +94,31 @@ function facadeMaterial() {
       gGlass = 0.; gEmis = vec3(0.);
       if (vFace.z > 1.5) diffuseColor.rgb = vec3(0.05, 0.05, 0.055) * (0.7 + 0.6 * vn(vFace.xy * 2.));
       else {
-        float style = floor(h21(vec2(floor(vSeed / 7.), 1.7)) * 3.), u = vFace.x, v = vFace.y;
-        float bayW = style < 1. ? 2.6 : style < 2. ? 3.6 : 1.8, nb = max(1., floor(vDim.x / bayW)), bw = vDim.x / nb;
+        // The seed arrives interpolated; unrounded, its last bits flicker per pixel and the hashes turn to static.
+        float seed = floor(vSeed + 0.25), style = floor(h21(vec2(floor((seed + 0.5) / 7.), 1.7)) * 3.), u = vFace.x, v = vFace.y;
+        float bayW = style < 1. ? 2.6 : style < 2. ? 3.6 : 1.8, bw = vDim.x / max(1., floor(vDim.x / bayW));
         bool shop = v < 4.2;
-        float fh = shop ? 4.2 : 3.3, fu = u / bw, fv = shop ? v / fh : (v - 4.2) / fh;
-        if (shop) { bw = vDim.x / max(1., floor(vDim.x / 5.5)); fu = u / bw; }
+        float fu = u / bw, fv = (v - 4.2) / 3.3;
+        if (shop) { bw = vDim.x / max(1., floor(vDim.x / 5.5)); fu = u / bw; fv = v / 4.2; }
         vec2 id = vec2(floor(fu), floor(fv)), f = vec2(fract(fu), fract(fv));
-        float wu = fwidth(fu), wv = fwidth(fv), r = h21(id + vSeed);
-        vec3 wall = diffuseColor.rgb * (0.85 + 0.3 * vn(vFace.xy * vec2(0.4, 1.3) + vSeed));
+        float wu = fwidth(fu), wv = fwidth(fv), r = h21(id + seed), tone = h21(id * 1.7 + seed);
+        vec3 wall = diffuseColor.rgb * (0.8 + 0.3 * vn(vFace.xy * vec2(0.4, 1.3) + seed));
         if (shop) {
-          gGlass = band(f.x, 0.05, 0.95, wu) * band(f.y, 0.1, 0.74, wv);
-          float on = step(0.25, r);
-          gEmis = mix(vec3(1.0, 0.72, 0.42), vec3(0.6, 0.85, 1.0), step(0.75, h21(id * 1.3 + vSeed))) * on * (0.5 + 1.3 * f.y) * (0.6 + 0.4 * vn(vFace.xy * 3.));
-          wall = mix(wall * 0.5, wall, step(0.8, f.y));
+          gGlass = band(f.x, 0.04, 0.96, wu) * band(f.y, 0.1, 0.72, wv) * band(fract(f.x * 4.), 0.025, 0.975, wu * 4.);
+          // an interior instead of a white card: bright ceiling, dim floor, soft shapes of shelves and people
+          float inside = (0.2 + 0.8 * smoothstep(0.1, 0.72, f.y)) * (0.45 + 0.8 * vn(vec2(u * 0.9 + seed, v * 1.7)));
+          gEmis = mix(vec3(1.0, 0.72, 0.42), vec3(0.55, 0.82, 1.0), step(0.75, tone)) * step(0.3, r) * inside * 0.8;
+          wall = mix(wall * 0.35, wall * 0.75, step(0.78, f.y));
         } else if (v < vDim.y - 1.1) {
-          gGlass = style > 1.5 ? band(f.x, 0.04, 0.96, wu) * band(f.y, 0.06, 0.92, wv) : band(f.x, style < 1. ? 0.2 : 0.1, style < 1. ? 0.8 : 0.9, wu) * band(f.y, 0.24, 0.8, wv);
-          float on = step(0.6, r), warm = h21(id + vSeed * 1.7);
-          gEmis = mix(vec3(1.0, 0.7, 0.4), vec3(0.75, 0.88, 1.0), step(0.8, warm)) * on * (0.35 + 1.1 * h21(id * 2.1 + vSeed)) * mix(1.0, 0.55, smoothstep(0.55, 0.6, f.y) * step(0.5, warm));
-        }
+          vec2 lo = style > 1.5 ? vec2(0.04, 0.08) : vec2(style < 1. ? 0.2 : 0.1, 0.24), hi = style > 1.5 ? vec2(0.96, 0.9) : vec2(style < 1. ? 0.8 : 0.9, 0.8), g = (f - lo) / (hi - lo);
+          gGlass = band(f.x, lo.x, hi.x, wu) * band(f.y, lo.y, hi.y, wv);
+          // the box is flat, so depth is drawn: the head and one jamb of every opening lie in shadow, a sill catches light
+          float recess = 1. - 0.65 * max(smoothstep(0.86, 1.0, g.y), smoothstep(0.1, 0.0, g.x));
+          float blind = mix(1.0, 0.45, smoothstep(0.5, 0.56, g.y) * step(0.45, tone));
+          gEmis = mix(vec3(1.0, 0.66, 0.36), vec3(0.7, 0.85, 1.0), step(0.82, tone)) * step(0.7, r) * (0.2 + 0.8 * h21(id * 2.1 + seed)) * blind * recess * (0.7 + 0.3 * g.y);
+          wall *= 1. + 0.5 * band(f.y, lo.y - 0.06, lo.y, wv) * band(f.x, lo.x - 0.03, hi.x + 0.03, wu);
+          wall *= 1. - 0.4 * band(f.y, 0.955, 1.0, wv);
+        } else wall *= 0.7;
         gEmis *= gGlass;
         diffuseColor.rgb = mix(wall, vec3(0.012, 0.016, 0.022), gGlass);
       }`)
@@ -127,10 +134,11 @@ function textTexture(text, vertical) {
   c.width = vertical ? 96 : Math.max(128, n * 62 + 60); c.height = vertical ? n * 84 + 40 : 128;
   const x = c.getContext('2d');
   x.font = '900 82px "Arial Black", Impact, "Helvetica Neue", sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  x.shadowColor = '#fff'; x.shadowBlur = 18; x.fillStyle = '#fff';
+  // outlined letters with a halo read as bent neon tube; filled ones read as a printed board
+  x.shadowColor = '#fff'; x.shadowBlur = 20; x.strokeStyle = '#fff'; x.lineWidth = 6; x.lineJoin = 'round';
   for (let k = 0; k < 2; k++) {
-    if (vertical) [...text].forEach((ch, i) => x.fillText(ch, 48, 62 + i * 84, 80));
-    else x.fillText(text, c.width / 2, 68, c.width - 40);
+    if (vertical) [...text].forEach((ch, i) => x.strokeText(ch, 48, 62 + i * 84, 80));
+    else x.strokeText(text, c.width / 2, 68, c.width - 40);
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return { tex: t, aspect: c.width / c.height };
@@ -145,9 +153,9 @@ function glowTexture() {
 function frondTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 256;
   const x = c.getContext('2d'); x.strokeStyle = '#fff'; x.lineCap = 'round';
-  x.lineWidth = 3; x.beginPath(); x.moveTo(32, 256); x.lineTo(32, 6); x.stroke();
-  x.lineWidth = 2.2;
-  for (let y = 250; y > 8; y -= 5) { const w = 30 * Math.sin(Math.PI * Math.pow((256 - y) / 256, 0.6)) + 2; x.beginPath(); x.moveTo(32 - w, y - 8 - w * 0.25); x.lineTo(32, y); x.lineTo(32 + w, y - 8 - w * 0.25); x.stroke(); }
+  x.lineWidth = 5; x.beginPath(); x.moveTo(32, 256); x.lineTo(32, 6); x.stroke();
+  x.lineWidth = 5.5;   // leaflets thick enough to touch: hair-thin ones turn to moire a street away
+  for (let y = 250; y > 8; y -= 7) { const w = 30 * Math.sin(Math.PI * Math.pow((256 - y) / 256, 0.6)) + 2; x.beginPath(); x.moveTo(32 - w, y - 8 - w * 0.25); x.lineTo(32, y); x.lineTo(32 + w, y - 8 - w * 0.25); x.stroke(); }
   return new THREE.CanvasTexture(c);
 }
 
@@ -173,7 +181,7 @@ export function buildWorld(scene, map, U) {
   sea.position.set(0, -0.95, RAIL_Z + 258); sea.layers.set(1); scene.add(sea);
 
   // ---- buildings: one instanced box, the facade is drawn in the shader ----
-  const WALLS = [0x8a7f73, 0x6f7780, 0x94816f, 0x5c6066, 0xa39584, 0x7d6a62, 0x4f5a66, 0x9a9a94];
+  const WALLS = [0xcbb9a2, 0x6f9491, 0xb98686, 0x5c6066, 0xd4ccc0, 0x7d6a62, 0x4f5a66, 0x8499ad];   // coast pastels between the greys
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), tower = box.clone();
   tower.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(map.buildings.map(b => (b.seed % 1000) * 7)), 1));
   inst(tower, facadeMaterial(), map.buildings.map(b => ({ p: V(b.x, 0, b.z), s: V(b.w, b.h, b.d), color: WALLS[b.seed % WALLS.length] })));
@@ -186,7 +194,7 @@ export function buildWorld(scene, map, U) {
   const sign = (text, color, x, y, z, ry, height, vertical) => {
     const { tex, aspect } = textTexture(text, vertical), h = vertical ? height * text.length * 0.8 : height, w = h * aspect;
     const board = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, h + 0.2, 0.12), new THREE.MeshStandardMaterial({ color: 0x08080a, roughness: 0.4 }));
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, color: new THREE.Color(color).multiplyScalar(4.5), side: THREE.DoubleSide }));
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, color: new THREE.Color(color).multiplyScalar(3.6), side: THREE.DoubleSide }));
     face.position.z = 0.075; const back = face.clone(); back.position.z = -0.075; back.scale.x = -1;
     const g = new THREE.Group(); g.add(board, face); vertical && g.add(back);
     g.position.set(x, y, z); g.rotation.y = ry; scene.add(g);
@@ -197,12 +205,12 @@ export function buildWorld(scene, map, U) {
     const half = nx ? b.w / 2 : b.d / 2, width = nx ? b.d : b.w, fx = b.x + nx * half, fz = b.z + nz * half;
     if (roadDist(fx + nx * 5, fz + nz * 5) > 1.5 || width < 9) continue;
     const place = PLACES.find(p => Math.abs((p.x - fx) * nx + (p.z - fz) * nz) < 4 && Math.abs((p.x - fx) * nz + (p.z - fz) * nx) < width / 2);
-    if (!place && rnd() < 0.2) continue;
+    if (!place && rnd() < 0.08) continue;
     const color = NEON[Math.floor(rnd() * NEON.length)], ry = Math.atan2(nx, nz), along = place ? (place.x - fx) * nz + (place.z - fz) * nx : (rnd() - 0.5) * (width - 9);
     const sx = fx + nz * along + nx * 0.1, sz = fz + nx * along + nz * 0.1;
-    const w = sign(place ? place.label.toUpperCase() : NAMES[nameAt++ % NAMES.length], color, sx, 5.0, sz, ry, place ? 1.5 : 1.1);
-    pools.push({ p: V(sx + nx * 2.4, groundH(sx + nx * 2.4, sz + nz * 2.4) + 0.03, sz + nz * 2.4), s: V(nx ? 7 : w + 5, 1, nx ? w + 5 : 7), color: new THREE.Color(color).multiplyScalar(0.5) });
-    if (b.h > 22 && rnd() < 0.45) sign(NAMES[nameAt++ % NAMES.length], NEON[Math.floor(rnd() * NEON.length)], fx + nz * (width / 2 - 1.5) + nx * 0.7, 12, fz + nx * (width / 2 - 1.5) + nz * 0.7, ry + Math.PI / 2, 1.0, true);
+    const w = sign(place ? place.label.toUpperCase() : NAMES[nameAt++ % NAMES.length], color, sx, 5.3, sz, ry, place ? 1.9 : 1.5);
+    pools.push({ p: V(sx + nx * 2.4, groundH(sx + nx * 2.4, sz + nz * 2.4) + 0.03, sz + nz * 2.4), s: V(nx ? 9 : w + 6, 1, nx ? w + 6 : 9), color: new THREE.Color(color).multiplyScalar(0.7) });
+    if (b.h > 22 && rnd() < 0.7) sign(NAMES[nameAt++ % NAMES.length], NEON[Math.floor(rnd() * NEON.length)], fx + nz * (width / 2 - 1.5) + nx * 0.7, 12, fz + nx * (width / 2 - 1.5) + nz * 0.7, ry + Math.PI / 2, 1.3, true);
   }
 
   // ---- street lamps ----
