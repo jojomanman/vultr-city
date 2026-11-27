@@ -22,18 +22,22 @@ Off: `touch /etc/vultr-city-gpu.off` on the VM (the next tick, within TICK_S, de
 """
 import base64
 import datetime
+import http.client
 import json
 import os
 import secrets
+import socket
+import ssl
 import sys
 import time
-import urllib.error
+import urllib.parse
 import urllib.request
 import zoneinfo
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 API = os.environ.get("CITY_GPU_API", "https://api.vultr.com/v2")
+VIA = os.environ.get("CITY_GPU_VIA", "")   # host:port that carries the TLS to the API instead of its own address (an ssh tunnel out of an allowed IP)
 KEY_FILE = Path(os.environ.get("CREDENTIALS_DIRECTORY", "/nonexistent")) / "vultr-api"   # systemd LoadCredential= from a root-only file
 STATE = HERE / "runs" / "gpu.json"
 LOG = HERE / "runs" / "gpu.log"
@@ -73,6 +77,20 @@ wait
 docker run -d --restart unless-stopped --gpus all --network host -v /models:/models ghcr.io/ggml-org/llama.cpp:server-cuda \\
   -m /models/imajev-4b-Q8_0.gguf --alias imajev-4b -ngl 99 -c 131072 -np 8 --host 0.0.0.0 --port 8080 --api-key {token}
 """
+
+
+class ApiError(Exception):
+    def __init__(self, code, body):
+        super().__init__(f"{code} {body[:120]!r}")
+        self.code = code
+
+
+class _V4(http.client.HTTPSConnection):
+    """The key's access list holds IPv4 addresses only, and urllib prefers IPv6 where the box has it (401 'Unauthorized
+    IP address: 2a05:...' from the demos VM, 27 Nov)."""
+    def connect(self):
+        host, port = VIA.rsplit(":", 1) if VIA else (socket.getaddrinfo(self.host, self.port, socket.AF_INET, socket.SOCK_STREAM)[0][4][0], self.port)
+        self.sock = self._context.wrap_socket(socket.create_connection((host, int(port)), self.timeout), server_hostname=self.host)
 
 
 def _day(t):
@@ -167,8 +185,8 @@ class Gpu:
             try:
                 i = self._call(key, "POST", "/instances", {"region": rg, "plan": PLAN, "os_id": OS_ID, "label": TAG, "hostname": TAG,
                                                            "sshkey_id": [SSH_KEY], "tags": ["hackathon", "george", TAG], "user_data": data})["instance"]
-            except urllib.error.HTTPError as e:   # 400 = no stock or the fee limit in this region: the next one
-                err = f"{rg} {e.code} {e.read()[:120]!r}"
+            except ApiError as e:   # 400 = no stock or the fee limit in this region: the next one
+                err = f"{rg} {e}"
                 continue
             self.st.update(id=i["id"], region=rg, token=token, created=now, ip="", ready_at=0, ok=0)
             self.status = "warming"
@@ -179,7 +197,7 @@ class Gpu:
     def _destroy(self, key, iid, why, since=None):
         try:
             self._call(key, "DELETE", f"/instances/{iid}")
-        except urllib.error.HTTPError as e:
+        except ApiError as e:
             if e.code != 404:
                 raise
         mine = iid == self.st.get("id")
@@ -212,10 +230,17 @@ class Gpu:
             return False
 
     def _call(self, key, method, path, body=None):
-        req = urllib.request.Request(self.api + path, method=method, data=json.dumps(body).encode() if body else None,
-                                     headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as r:
+        u = urllib.parse.urlsplit(self.api + path)
+        c = _V4(u.hostname, u.port or 443, timeout=20, context=ssl.create_default_context()) if u.scheme == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=20)
+        try:
+            c.request(method, u.path + ("?" + u.query if u.query else ""), json.dumps(body) if body else None,
+                      {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            r = c.getresponse()
             data = r.read()
+        finally:
+            c.close()
+        if r.status >= 400:
+            raise ApiError(r.status, data)
         return json.loads(data) if data else {}
 
     def _note(self, line):
