@@ -34,6 +34,18 @@ within 5 s) gives the old private city stepped in the browser, where the model p
 - Tests: `test/sim.test.mjs` (snapshot/apply/blend round trip), `test/mp_test.py [players] [seconds] [ws url]`.
   Needs `websockets` (requirements.txt) and node on the host; the unit has `MemoryMax=800M` (python + node).
 
+People (branch p-world, 27 Nov 18:55; Jonas 18:19 "goofy that all the AI npcs always run", 18:30 "a world that reacts"):
+- Walk by default; only the late run (until they catch up), the frightened flee, fighters chase. Roles by seed:
+  talkers (Idle_Talking clip), route walkers, shoppers, sitters (plaza benches, Sitting clip), diners (noodle-bar
+  line of 4, served 4-8 s each), late. Traits by seed: heavy (wider body, slower), really angry (tough ones: shout at
+  whoever comes within 4 m, swing at 2 m), callers (phone the police once safe: event `cops_called` {by, x, z, player}).
+- Things happen without you: every 60-90 s an angry person starts a street fight with someone near (event `brawl`).
+- Benches are breakable props (cars plow through them; people pass through them so a sitter can sit).
+- NPC brains on the player AI stack: `sim.crowd()` = one text line per person on foot (id role state pos hp traits |
+  nearest player, distance, weapon); `sim.order(id, act, target)` with act walk/hurry/sit/queue/flee/fight (target = a
+  player id, or a person's id for fight). A late or missing answer leaves the scripted role running.
+- Shots (solo build before the mirror merge): shots/r6-world-bench.jpg, shots/r6-world-queue.jpg; scene test/scenes/plaza.js.
+
 State 27 Nov 18:15 (round 5, live = master ca6d030):
 - Live: gun held in the hand, 37 people with roles and reactions, touch controls (left stick, right-half look, buttons;
   `test/scenes/touch.js` walks 12 m and holds Punch with real touches at 844x390), one tick per 60 Hz frame.
