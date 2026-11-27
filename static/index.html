@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (!location.pathname.endsWith('/')) location.replace(location.pathname + '/' + location.search);</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data:">
+<title>Vultr City</title>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+<style>
+  :root { --pink: #ff2d95; --cyan: #22e6ff; --ink: #e9ecf2; --dim: #8d95a6; --glass: rgba(10, 12, 18, 0.62); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #07080c; color: var(--ink); font: 13px/1.4 "Inter", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  .card { position: fixed; background: var(--glass); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 12px 14px; }
+  .label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+  #stats { left: 18px; top: 18px; min-width: 210px; }
+  #cash { font-size: 30px; font-weight: 800; color: #7dffa8; letter-spacing: 0.01em; }
+  #hp { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); margin: 6px 0 8px; overflow: hidden; }
+  #hp i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), #ffb020); }
+  #tally { color: var(--dim); } #tally b { color: var(--ink); }
+  #speed { font-size: 22px; font-weight: 700; } #speed small { font-size: 11px; color: var(--dim); font-weight: 400; }
+  #ai { right: 18px; top: 18px; width: 348px; max-height: calc(100% - 36px); overflow: hidden; }
+  #ai h1 { margin: 0 0 2px; font-size: 15px; font-weight: 700; } #ai h1 span { color: var(--cyan); }
+  #lat { color: var(--dim); margin-bottom: 8px; } #lat b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  #seen { width: 100%; border-radius: 8px; display: block; margin: 4px 0 10px; background: #000; aspect-ratio: 600 / 216; }
+  #goal { font-size: 16px; font-weight: 700; margin: 2px 0 8px; min-height: 22px; }
+  #act { font: 600 13px ui-monospace, "SF Mono", Menlo, monospace; color: var(--cyan); } #why { color: var(--dim); min-height: 18px; }
+  #status { margin: 6px 0 10px; } .ok { color: #7dffa8; } .bad { color: #ff7a6a; } .run { color: #ffd166; }
+  ul { list-style: none; margin: 4px 0 10px; padding: 0; } li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+  #log li { font: 11px ui-monospace, "SF Mono", Menlo, monospace; } #log li:first-child, #feed li:first-child { color: var(--ink); }
+  #bar { left: 18px; bottom: 18px; display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
+  button, select { font: inherit; color: var(--ink); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 9px; padding: 7px 12px; cursor: pointer; }
+  button#mode { background: var(--pink); border-color: var(--pink); font-weight: 700; }
+  select option { background: #12141a; }
+  #fps { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+  #keys { left: 50%; transform: translateX(-50%); bottom: 18px; color: var(--dim); padding: 8px 14px; display: none; } #keys b { color: var(--ink); }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; background: #07080c; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--dim); z-index: 5; }
+  @media (max-width: 900px) { #ai { width: 250px; } #log, #feed, .hide-s { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="load">Loading Vultr City</div>
+
+<div class="card" id="stats">
+  <div id="cash">$0</div>
+  <div id="hp"><i style="width:100%"></i></div>
+  <div id="speed"></div>
+  <div id="tally"></div>
+</div>
+
+<div class="card" id="ai">
+  <h1><span id="who">The model</span> is playing</h1>
+  <div id="lat">waiting for the first decision</div>
+  <div class="label">What the model sees, every decision</div>
+  <img id="seen" alt="The frame and map sent to the model">
+  <div class="label">Its goal</div>
+  <div id="goal"></div>
+  <div class="label">Its decision</div>
+  <div><span id="act"></span></div>
+  <div id="why"></div>
+  <div id="status"></div>
+  <div class="label hide-s">Last decisions</div>
+  <ul id="log"></ul>
+  <div class="label hide-s">What happened</div>
+  <ul id="feed"></ul>
+</div>
+
+<div class="card" id="bar">
+  <button id="mode">Drive yourself</button>
+  <select id="model" title="Model that plays"></select>
+  <select id="quality" title="Graphics quality"><option>low</option><option>medium</option><option selected>high</option><option>ultra</option></select>
+  <span id="fps"></span>
+</div>
+<div class="card" id="keys"><b>WASD</b> move or drive · <b>Shift</b> run · <b>F</b> enter or leave a car · <b>J</b> punch · <b>K</b> kick · <b>Space</b> handbrake · drag to look · sell stolen cars at the Chop shop</div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
