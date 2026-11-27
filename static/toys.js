@@ -4,9 +4,9 @@
    step() once a tick after the physics. Everything here is plain sim state, so the multiplayer server runs it unchanged. */
 export const SLOTS = ['fists', 'pistol', 'shotgun', 'smg', 'rifle', 'rocket', 'grenade', 'sticky'];   // the weapon wheel, keys 1-8
 // Steel kickers: start = the low edge on the ground, h = heading up the slope, len along it, w across, a = pitch in degrees.
-// On road shoulders outside the traffic lanes, one in the plaza over the fountain, one in the park.
+// On road shoulders outside the traffic lanes, one in the plaza (westward, over the fountain), one in the park.
 export const RAMPS = [
-  { x: 28.5, z: 0, h: Math.PI / 2, len: 7, w: 3.2, a: 16 },
+  { x: 58, z: 0, h: -Math.PI / 2, len: 6, w: 3.2, a: 11 },   // lands short of the noodle bar kiosk at 70 km/h
   { x: -24, z: 17, h: -Math.PI / 2, len: 6, w: 3, a: 14 },
   { x: 55, z: -52.6, h: -Math.PI / 2, len: 7, w: 2.6, a: 15 },
   { x: 4.6, z: 2, h: 0, len: 7, w: 2.6, a: 15 },
