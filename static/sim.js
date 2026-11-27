@@ -14,7 +14,14 @@ export const CAR_TYPES = {
   sedan: { hx: 0.92, hy: 0.40, hz: 2.25, cabin: [0.78, 0.30, 1.15, -0.15], clear: 0.17, mass: 1400, force: 6500, top: 44, brake: 95, steer: 0.62, wb: 1.38, track: 0.80, r: 0.33, drive: [1, 0], grip: [1.7, 1.6], value: 900 },
   sport: { hx: 0.96, hy: 0.34, hz: 2.20, cabin: [0.76, 0.26, 0.95, -0.30], clear: 0.13, mass: 1300, force: 10500, top: 62, brake: 110, steer: 0.58, wb: 1.33, track: 0.84, r: 0.34, drive: [0, 1], grip: [1.9, 1.65], value: 3200 },
   suv: { hx: 1.00, hy: 0.50, hz: 2.35, cabin: [0.90, 0.36, 1.50, -0.25], clear: 0.26, mass: 2000, force: 8200, top: 42, brake: 125, steer: 0.60, wb: 1.45, track: 0.86, r: 0.38, drive: [0.5, 0.5], grip: [1.6, 1.5], value: 1600 },
+  /* Not cars: `kind` picks the physics. A bike is the same raycast vehicle on two wheels; a boat floats and a
+     helicopter flies on plain body velocities. All three keep roll and pitch locked and only lean, bob or tilt on
+     screen: a body that can fall over needs a balance no pad input gives. `rider`: the person stays visible on it. */
+  bike: { kind: 'bike', hx: 0.36, hy: 0.28, hz: 1.05, clear: 0.24, mass: 240, force: 2600, top: 42, brake: 30, steer: 0.5, wb: 0.72, track: 0.05, r: 0.32, drive: [0, 1], grip: [2.2, 2.0], value: 1200, rider: true },
+  boat: { kind: 'boat', hx: 1.1, hy: 0.45, hz: 3.0, mass: 900, top: 24, steer: 1.1, value: 2500, rider: true },
+  heli: { kind: 'heli', hx: 1.1, hy: 0.8, hz: 2.3, mass: 1600, top: 30, steer: 1.4, value: 6000 },
 };
+export const WATER_Y = -0.95, PIER = { x0: 35, x1: 45, z1: RAIL_Z + 44.3, top: 0.25 };   // sea level; the pier deck you walk out on to the boat
 export const PLACES = [
   { name: 'chop_shop', label: 'Chop shop', x: -40, z: -57.5, road: [-40, -48] },
   { name: 'pier', label: 'Pier', x: 40, z: 59, road: [40, 48] },
@@ -50,7 +57,7 @@ export function roadDist(x, z) {
   return d;
 }
 export function groundH(x, z) {
-  if (z > RAIL_Z) return CURB - Math.min(1.3, (z - RAIL_Z) * 0.09);   // the beach falls away to the sea
+  if (z > RAIL_Z) return CURB - Math.min(4, (z - RAIL_Z) * 0.09);   // the beach falls away under the sea, deep enough for a boat past ~16 m out
   const t = clamp(roadDist(x, z) / 0.45, 0, 1);
   return CURB * t * t * (3 - 2 * t);
 }
@@ -128,7 +135,8 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of map.palms) box(p.x, 3, p.z, 0.2, 3, 0.2);
     for (const t of map.trees) box(t.x, 2, t.z, 0.25, 2, 0.25);
     box(map.fountain.x, 0.5, map.fountain.z, map.fountain.r, 0.5, map.fountain.r);
-    box(0, CURB + 0.55, RAIL_Z, 96, 0.55, 0.08);
+    box((PIER.x0 - 96) / 2, CURB + 0.55, RAIL_Z, (PIER.x0 + 96) / 2, 0.55, 0.08); box((PIER.x1 + 96) / 2, CURB + 0.55, RAIL_Z, (96 - PIER.x1) / 2, 0.55, 0.08);   // the rail opens onto the pier
+    box((PIER.x0 + PIER.x1) / 2, PIER.top - 0.2, (RAIL_Z + PIER.z1) / 2, (PIER.x1 - PIER.x0) / 2, 0.2, (PIER.z1 - RAIL_Z) / 2);
   }
   const blocked = (x, z, pad = 0.5) => map.buildings.some(b => Math.abs(x - b.x) < b.w / 2 + pad && Math.abs(z - b.z) < b.d / 2 + pad) || Math.abs(x) > 95 || z < -59 || z > RAIL_Z - 0.4;
   const clearLine = (ax, az, bx, bz) => {   // segment against every building footprint, grown by a shoulder width
@@ -151,24 +159,29 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const say = text => { sim.feed.push({ t: sim.time, text }); if (sim.feed.length > 30) sim.feed.shift(); };
 
   // ---- cars ---------------------------------------------------------------------------------------------
+  const restY = (T, x, z) => T.kind === 'boat' ? WATER_Y - 0.35 + T.hy : groundH(x, z) + (T.clear ?? 0) + T.hy;
   function makeCar(type, x, z, h, color) {
-    const T = CAR_TYPES[type], y = groundH(x, z) + T.clear + T.hy;
-    const body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(yawQuat(h))
+    const T = CAR_TYPES[type], kind = T.kind || 'car', y = restY(T, x, z);
+    const desc = R.RigidBodyDesc.dynamic().setTranslation(x, y, z).setRotation(yawQuat(h))
       .setAdditionalMassProperties(T.mass, { x: 0, y: -T.hy * 0.7, z: 0 },
         { x: T.mass * (T.hy * T.hy + T.hz * T.hz) / 3, y: T.mass * (T.hx * T.hx + T.hz * T.hz) / 3, z: T.mass * (T.hx * T.hx + T.hy * T.hy) * 0.6 }, { x: 0, y: 0, z: 0, w: 1 })
-      .setLinearDamping(0.03).setAngularDamping(0.4));
+      .setLinearDamping(kind === 'boat' ? 0.3 : 0.03).setAngularDamping(0.4);
+    if (kind !== 'car') desc.enabledRotations(false, true, false);
+    if (kind === 'boat') desc.setCanSleep(false);   // it floats by its own tick
+    const body = world.createRigidBody(desc);
     const col = d => world.createCollider(d.setDensity(0).setFriction(0.35).setRestitution(0.12).setCollisionGroups(grp(G_CAR, 0xffff)), body);
     col(R.ColliderDesc.cuboid(T.hx, T.hy, T.hz));
-    col(R.ColliderDesc.cuboid(T.cabin[0], T.cabin[1], T.cabin[2]).setTranslation(0, T.hy + T.cabin[1], T.cabin[3]));
-    const veh = world.createVehicleController(body), connY = T.r - T.clear - T.hy + SUSP_REST - 9.81 / (4 * SUSP_K);
-    [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(([sx, sz], i) => {
+    if (T.cabin) col(R.ColliderDesc.cuboid(T.cabin[0], T.cabin[1], T.cabin[2]).setTranslation(0, T.hy + T.cabin[1], T.cabin[3]));
+    const axles = T.r ? [[1, 1], [-1, 1], [1, -1], [-1, -1]] : [];   // a bike's tyre is two rays a few cm apart: Rapier lost a single centre ray's contact when the body was turned
+    const veh = axles.length ? world.createVehicleController(body) : null, connY = axles.length ? T.r - T.clear - T.hy + SUSP_REST - 9.81 / (axles.length * SUSP_K) : 0;
+    axles.forEach(([sx, sz], i) => {
       veh.addWheel({ x: sx * T.track, y: connY, z: sz * T.wb }, { x: 0, y: -1, z: 0 }, { x: -1, y: 0, z: 0 }, SUSP_REST, T.r);
       veh.setWheelSuspensionStiffness(i, SUSP_K); veh.setWheelSuspensionCompression(i, 3.2); veh.setWheelSuspensionRelaxation(i, 5.0);
-      veh.setWheelMaxSuspensionTravel(i, 0.22); veh.setWheelMaxSuspensionForce(i, T.mass * 30); veh.setWheelFrictionSlip(i, T.grip[i < 2 ? 0 : 1]);
+      veh.setWheelMaxSuspensionTravel(i, 0.22); veh.setWheelMaxSuspensionForce(i, T.mass * 30); veh.setWheelFrictionSlip(i, T.grip[sz > 0 ? 0 : 1]);
     });
-    const c = { id: 'car' + (sim.cars.length + 1), type, T, color, body, veh, connY, x, y, z, h, vx: 0, vz: 0, speed: 0, up: 1,
+    const c = { id: (kind === 'car' ? 'car' : kind) + (sim.cars.length + 1), type, kind, T, color, body, veh, connY, x, y, z, h, vx: 0, vz: 0, speed: 0, up: 1,
       steer: 0, throttle: 0, braking: false, skid: 0, damage: 0, dents: [], gen: 0, driver: null, brain: null, mem: {}, stuck: 0, flipped: 0, yieldT: 0, panic: 0,
-      susp: [SUSP_REST, SUSP_REST, SUSP_REST, SUSP_REST], spin: [0, 0, 0, 0] };
+      front: axles.map(a => a[1] > 0), susp: axles.map(() => SUSP_REST), spin: axles.map(() => 0), rpm: 0, alt: 0 };
     sim.cars.push(c);
     return c;
   }
@@ -180,14 +193,44 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     if (thr > 0) force = v < T.top ? thr * T.force * power * (1 - 0.55 * Math.max(0, v) / T.top) : 0;
     else if (thr < 0) { if (v > 1.5) brake = Math.max(brake, -thr * T.brake); else if (v > -8) force = thr * T.force * 0.6 * power; }
     c.throttle = thr; c.braking = brake > 1 || u.handbrake;
-    for (let i = 0; i < 4; i++) {
-      const front = i < 2;
+    c.front.forEach((front, i) => {
       c.veh.setWheelSteering(i, front ? ang : 0);
-      c.veh.setWheelEngineForce(i, force * T.drive[front ? 0 : 1] / 2);
+      c.veh.setWheelEngineForce(i, force * T.drive[front ? 0 : 1] / (c.front.length / 2));
       c.veh.setWheelBrake(i, u.handbrake && !front ? T.brake * 1.6 : brake * (front ? 0.62 : 0.38));
       if (!front) c.veh.setWheelFrictionSlip(i, u.handbrake ? T.grip[1] * 0.45 : T.grip[1]);
-    }
+    });
   }
+  /* A hull on a spring at its waterline: it settles 35 cm deep, the motor pushes along the nose, the keel bleeds off
+     sideways slip, and the rudder only turns while water flows past it. Run aground it is just a box on the sand. */
+  function boatControls(c, u) {
+    const T = c.T, b = c.body, v = b.linvel(), sh = Math.sin(c.h), ch = Math.cos(c.h), depth = WATER_Y - (c.y - T.hy);
+    c.throttle = clamp(u.throttle || 0, -1, 1); c.steer += clamp(clamp(u.steer || 0, -1, 1) - c.steer, -3 * DT, 3 * DT); c.braking = false;
+    if (depth <= 0) return;
+    const fwd = v.x * sh + v.z * ch, side = (v.x * ch - v.z * sh) * (1 - 2.5 * DT), push = c.damage >= 1 ? 0 : c.throttle * (c.throttle > 0 ? 7 : 3);
+    const f = fwd + (push - fwd * Math.abs(fwd) * 7 / (T.top * T.top)) * DT;   // quadratic drag: full throttle tops out at T.top
+    const vy = v.y + (9.81 * clamp(depth / 0.35, 0, 2.5) - 2.5 * v.y) * DT;   // the step adds gravity: at 35 cm deep the two cancel
+    b.setLinvel({ x: f * sh + side * ch, y: vy, z: f * ch - side * sh }, true);
+    b.setAngvel({ x: 0, y: -c.steer * T.steer * clamp(fwd / 6, -1, 1), z: 0 }, true);
+  }
+  /* Arcade flight: the rotor spins up for 2.5 s with someone in the seat, then gravity is off and the body chases the
+     pad: throttle = fly forward/back, steer = yaw, handbrake (Space) = climb, run (Shift) = drop, nothing = a slow sink,
+     so letting go lands it. A wreck loses the rotor and falls. Rotor wash blows loose things away below 10 m. */
+  function heliControls(c, u) {
+    const T = c.T, b = c.body, on = c.driver?.state === 'driving' && c.damage < 1;
+    c.rpm = clamp(c.rpm + (on ? DT / 2.5 : -DT / 5), 0, 1);
+    c.throttle = clamp(u.throttle || 0, -1, 1); c.steer += clamp(clamp(u.steer || 0, -1, 1) - c.steer, -3 * DT, 3 * DT); c.braking = false;
+    c.alt = c.y - T.hy - groundH(c.x, c.z);
+    if (b.gravityScale() !== (c.rpm >= 1 ? 0 : 1)) b.setGravityScale(c.rpm >= 1 ? 0 : 1, true);
+    if (c.rpm < 1 || !on) return;
+    const v = b.linvel(), sh = Math.sin(c.h), ch = Math.cos(c.h), k = Math.min(1, 1.4 * DT), climb = u.handbrake ? (c.alt < 120 ? 6 : 0) : u.run ? -7 : -1;
+    b.setLinvel({ x: v.x + (sh * c.throttle * T.top - v.x) * k, y: v.y + (climb - v.y) * Math.min(1, 3 * DT), z: v.z + (ch * c.throttle * T.top - v.z) * k }, true);
+    b.setAngvel({ x: 0, y: -c.steer * T.steer, z: 0 }, true);
+    if (c.alt > 10) return;
+    const wash = (o, m) => { const t = o.translation(), dx = t.x - c.x, dz = t.z - c.z, d = hyp(dx, dz); if (d < 8 && d > 0.3) o.applyImpulse({ x: dx / d * m, y: m * 0.3, z: dz / d * m }, true); };
+    for (const d of sim.debris) if (d.kind !== 'pole') wash(d.body, 0.05 * (10 - c.alt));
+    for (const q of sim.barrels) if (!q.gone) wash(q.body, 4 * (10 - c.alt) * DT);
+  }
+  const drive = (c, u) => (c.kind === 'boat' ? boatControls : c.kind === 'heli' ? heliControls : applyControls)(c, u);
   function readCar(c) {
     const p = c.body.translation(), q = c.body.rotation(), v = c.body.linvel(), T = c.T;
     const fx = 2 * (q.x * q.z + q.w * q.y), fz = 1 - 2 * (q.x * q.x + q.y * q.y);
@@ -200,17 +243,21 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
       sim.events.push({ type: 'impact', car: c, sev: hit, x: c.x + (lx * k) * ch + (lz * k) * sh, y: c.y, z: c.z - (lx * k) * sh + (lz * k) * ch });
       if (c.driver?.isPlayer) { sim.stats.crashes++; if (hit > 3) say(`crashed ${c.id} at ${Math.round(Math.abs(c.speed) * 3.6)} km/h`); }
       else if (c.brain && hit > 3) c.panic = 8;
+      if (c.kind === 'bike' && hit > 4.5 && c.driver?.state === 'driving') {   // over the bars: the rider flies on the way the bike was going
+        const d = c.driver; unseat(d, c); d.hp -= hit * 3; d.lastHit = sim.time; knock(d, c.vx * 0.8, 2 + hit * 0.3, c.vz * 0.8);
+        if (d.isPlayer) say(`thrown off ${c.id}`);
+      }
     }
     c.fresh = false; c.vx = v.x; c.vz = v.z; c.speed = v.x * sh + v.z * ch;
     const w = c.body.angvel(), lat = (v.x * ch - v.z * sh) - w.y * T.wb;   // sideways speed of the rear axle
     let ground = 0;
-    for (let i = 0; i < 4; i++) { c.susp[i] = c.veh.wheelSuspensionLength(i) ?? SUSP_REST; c.spin[i] = c.veh.wheelRotation(i) ?? 0; ground += c.veh.wheelIsInContact(i) ? 1 : 0; }
+    for (let i = 0; i < c.susp.length; i++) { c.susp[i] = c.veh.wheelSuspensionLength(i) ?? SUSP_REST; c.spin[i] = c.veh.wheelRotation(i) ?? 0; ground += c.veh.wheelIsInContact(i) ? 1 : 0; }
     c.skid = ground >= 2 && Math.abs(c.speed) + Math.abs(lat) > 4 ? clamp((Math.abs(lat) - 1.6) / 4, 0, 1) : 0;
     c.flipped = c.up < 0.3 && hyp(v.x, v.z) < 1 ? c.flipped + DT : 0;
     if (c.flipped > 3) place(c, c.x, c.z, c.h);   // nobody can drive a car on its roof: set it back on its wheels
   }
   function place(c, x, z, h) {
-    c.body.setTranslation({ x, y: groundH(x, z) + c.T.clear + c.T.hy + 0.05, z }, true); c.body.setRotation(yawQuat(h), true);
+    c.body.setTranslation({ x, y: restY(c.T, x, z) + 0.05, z }, true); c.body.setRotation(yawQuat(h), true);
     c.body.setLinvel({ x: 0, y: 0, z: 0 }, true); c.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
     c.fresh = true; c.flipped = 0; c.stuck = 0; c.steer = 0;
   }
@@ -268,6 +315,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     if (c.stuck > 14 && hyp(c.x - nearP(c).x, c.z - nearP(c).z) > 55) respawn(c);
   }
   function respawn(c) {
+    if (c.home) { place(c, ...c.home); Object.assign(c, { damage: 0, fire: null, blown: false, dents: [], gen: c.gen + 1, rpm: 0 }); return; }   // a bike, boat or helicopter goes back where it was parked
     for (let n = 0; n < 40; n++) {
       const e = EDGES[Math.floor(rnd() * EDGES.length)], l = rnd() < 0.5 ? lane(e[0], e[1]) : lane(e[1], e[0]), k = rnd(), x = l.s.x + (l.e.x - l.s.x) * k, z = l.s.z + (l.e.z - l.s.z) * k;
       if (sim.players.some(q => hyp(x - q.x, z - q.z) < 60) || sim.cars.some(o => o !== c && hyp(o.x - x, o.z - z) < 12)) continue;
@@ -301,11 +349,14 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
   const halt = p => p.body.setLinvel({ x: 0, y: p.air > 0 ? p.body.linvel().y : Math.min(p.body.linvel().y, 0), z: 0 }, true);
   const face = (p, x, z) => { p.h += clamp(wrap(Math.atan2(x - p.x, z - p.z) - p.h), -10 * DT, 10 * DT); };
   function seat(p, c) { p.state = 'driving'; p.car = c; c.driver = p; p.rag && unrag(p); p.body.setEnabled(false); }
+  const onPier = (x, z) => x > PIER.x0 + 0.3 && x < PIER.x1 - 0.3 && z > RAIL_Z && z < PIER.z1 - 0.3;
+  const standH = (x, z) => onPier(x, z) ? PIER.top : groundH(x, z);
+  const dry = (x, z) => onPier(x, z) || groundH(x, z) > WATER_Y + 0.3;
   function unseat(p, c, side = 1) {
     let d = door(c);
-    if (side < 0 || blocked(d.x, d.z, 0.4)) d = { x: 2 * c.x - d.x, z: 2 * c.z - d.z };
-    p.body.setEnabled(true); p.body.setTranslation({ x: d.x, y: groundH(d.x, d.z) + 0.05, z: d.z }, true); p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    p.x = d.x; p.z = d.z; p.y = groundH(d.x, d.z); p.h = c.h; p.car = null; p.state = p.isPlayer ? 'idle' : 'walk'; p.t = 0; c.driver = null;
+    if (side < 0 || blocked(d.x, d.z, 0.4) || !dry(d.x, d.z)) d = { x: 2 * c.x - d.x, z: 2 * c.z - d.z };
+    p.body.setEnabled(true); p.body.setTranslation({ x: d.x, y: standH(d.x, d.z) + 0.05, z: d.z }, true); p.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    p.x = d.x; p.z = d.z; p.y = standH(d.x, d.z); p.h = c.h; p.car = null; p.state = p.isPlayer ? 'idle' : 'walk'; p.t = 0; c.driver = null;
   }
   /* Knocked off their feet: the capsule is swapped for six jointed bodies that fall as physics decides. */
   function knock(p, ix, iy, iz) {
@@ -605,9 +656,12 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     return car ? { kind: 'car', car } : ped ? { kind: 'ped', ped } : place ? { kind: 'place', place } : barrel ? { kind: 'barrel', barrel } : null;
   }
   function exitCar(P) {
-    const c = P.car;
+    const c = P.car, d = door(c);
     if (Math.abs(c.speed) > 3) return;
-    unseat(P, c); c.brain = null; applyControls(c, { handbrake: true });
+    if (c.kind === 'heli' && c.alt > 1.2) return say('land first: let go of climb and it sinks');
+    if (c.kind === 'boat' && !dry(d.x, d.z) && !dry(2 * c.x - d.x, 2 * c.z - d.z)) return say('no dry land here: steer the boat beside the pier');
+    c.brain = null; drive(c, { handbrake: true });
+    if (c.T.rider) { P.state = 'leaving'; P.t = 0; } else unseat(P, c);   // off a bike or out of a boat takes a moment: the get-off
   }
   function deliver(c) {
     const pay = Math.round(c.T.value * (1 - 0.7 * c.damage) / 10) * 10;
@@ -621,7 +675,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     P.aim = wrap(P.aim + clamp(u.look || 0, -1, 1) * 3.5 * DT);
     if (P.car) {
       if (enter) return exitCar(P);
-      applyControls(P.car, u);
+      drive(P.car, u);
       const shop = PLACES[0].road;
       if (P.car.stolen && hyp(P.car.x - shop[0], P.car.z - shop[1]) < 9 && Math.abs(P.car.speed) < 1.5) deliver(P.car);
       return;
@@ -690,6 +744,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
         }
         return;
       case 'getup': halt(P); P.v = 0; if (P.t > 0.9) { P.state = 'idle'; P.t = 0; } return;
+      case 'leaving': if (P.t > 0.45) unseat(P, P.car); return;
     }
     playerPad(P);
   }
@@ -744,7 +799,10 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     d.wallet = wallet(i + 1); sim.peds.push(d); seat(d, c);
     Object.assign(c, { path: [{ x, z }, l.e], seg: 0, brain: { lane: l, cruise: 30 + rnd() * 14 } });
   });
-  for (const c of sim.cars) if (!c.brain) applyControls(c, { handbrake: true });
+  /* The toys: two bikes by the hotel side street where players walk out, a speedboat beside the pier, a helicopter on the plaza. */
+  for (const [type, x, z, h, color] of [['bike', -90.2, 24, 0, 'red'], ['bike', -77.8, 20, Math.PI, 'black'], ['boat', PIER.x1 + 2.6, RAIL_Z + 30, 0, 'white'], ['heli', 24, 26, 0, 'blue']])
+    makeCar(type, x, z, h, color).home = [x, z, h];
+  for (const c of sim.cars) if (!c.brain) drive(c, { handbrake: true });
   // fuel barrels in threes on the pavement edge, where traffic, parked cars and passers-by are all in reach
   for (const [x, z] of [[-20, -39.2], [45, -39.2], [-60, 39.3], [20, 39.3], [8.8, 20], [-75.2, -10], [75.2, 10]])
     for (const [ox, oz] of [[0, 0], [0.75, 0], [0.37, 0.65]]) {
@@ -873,9 +931,9 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.brain && c.driver && !c.driver.isPlayer) traffic(c);
-      else if (!c.driver) applyControls(c, { handbrake: true });
+      else if (c.driver?.state !== 'driving') drive(c, { handbrake: true });
       else if (c.body.isSleeping()) c.body.wakeUp();   // a parked car sleeps; engine force alone does not wake it
-      if (!c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
+      if (c.veh && !c.body.isSleeping()) c.veh.updateVehicle(DT, undefined, grp(0xffff, G_WORLD));
     }
     blastStep();
     propStep();
@@ -884,14 +942,14 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     for (const P of sim.players) if (P.car && P.state === 'driving') sim.stats.distance += Math.abs(P.car.speed) * DT;
     const fast = sim.cars.filter(c => hyp(c.vx, c.vz) >= 3.2);   // only these can run anyone over
     for (const p of everyone()) {
-      if (p.state === 'driving') { p.x = p.car.x; p.z = p.car.z; p.y = p.car.y; p.h = p.car.h; continue; }
+      if (p.state === 'driving' || p.state === 'leaving') { p.x = p.car.x; p.z = p.car.z; p.y = p.car.y; p.h = p.car.h; continue; }
       const t = (p.rag ? p.rag[0] : p.body).translation();
       p.x = t.x; p.z = t.z; p.y = p.rag ? t.y : t.y;
       if (p.rag || p.state === 'entering') continue;
       for (const c of fast) {   // run over: thrown the way the car was going
         const sp = hyp(c.vx, c.vz);
         const [lx, lz] = local(c, p.x, p.z);
-        if (Math.abs(lx) > c.T.hx + 0.3 || Math.abs(lz) > c.T.hz + 0.3) continue;
+        if (Math.abs(lx) > c.T.hx + 0.3 || Math.abs(lz) > c.T.hz + 0.3 || c.y - c.T.hy - p.y > 1.2) continue;   // a helicopter overhead runs nobody over
         p.hp -= (sp - 2) * 7; p.lastHit = sim.time;
         knock(p, c.vx * 0.9, 2.5 + sp * 0.12, c.vz * 0.9);
         sim.events.push({ type: 'hit', kick: true, x: p.x, y: p.y + 1, z: p.z });

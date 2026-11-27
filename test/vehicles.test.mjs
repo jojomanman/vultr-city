@@ -1,0 +1,91 @@
+// The bike, the boat and the helicopter on the pad, without a browser: node test/vehicles.test.mjs. Same output as sim.test.mjs.
+import RAPIER from '../static/vendor/rapier.es.js';
+import { createSim, RAIL_Z, PIER, WATER_Y } from '../static/sim.js';
+
+await RAPIER.init();
+let failed = 0;
+const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${detail}`); if (!ok) failed++; };
+const run = (sim, secs, each) => { for (let i = 0; i < secs * 60; i++) { sim.step(); if (each && each(i) === false) return i / 60; } return secs; };
+const f1 = v => v.toFixed(1);
+async function fresh() {   // no traffic, no people: only the player and the vehicle under test
+  const sim = await createSim(RAPIER); sim.mode = 'human';
+  for (const c of sim.cars) if (c.brain) { c.driver.state = 'walk'; c.driver.car = null; c.driver = null; c.brain = null; c.body.setEnabled(false); }
+  for (const p of sim.peds) p.body.setEnabled(false);
+  return sim;
+}
+const tap = sim => { sim.pad.enter = true; sim.step(); sim.pad.enter = false; };
+const side = (c, d = c.T.hx + 0.65) => [c.x + Math.cos(c.h) * d, c.z - Math.sin(c.h) * d];   // the left door
+const stand = (sim, x, z, y = 0.3) => { sim.player.body.setTranslation({ x, y, z }, true); sim.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true); run(sim, 0.3); };
+
+{ // bike: get on, ride, steer, lean data, get off with a delay, thrown off in a crash
+  const sim = await fresh(), P = sim.player, pad = sim.pad, b = sim.cars.find(c => c.kind === 'bike');
+  run(sim, 1);
+  check('bike parks upright on its wheels', b.up > 0.99 && b.susp.length === 4 && Math.abs(b.vx) + Math.abs(b.vz) < 0.05, `y ${b.y.toFixed(2)}`);
+  stand(sim, b.x + 1.0, b.z); tap(sim);
+  check('enter at the side starts the get-on', P.state === 'entering' && P.car === b);
+  run(sim, 0.8);
+  check('then rides it', P.state === 'driving' && b.driver === P);
+  b.body.setTranslation({ x: -76, y: b.y, z: -46 }, true); b.body.setRotation({ x: 0, y: Math.SQRT1_2, z: 0, w: Math.SQRT1_2 }, true);   // east along South St
+  pad.throttle = 1; run(sim, 2.5);
+  check('bike accelerates', b.speed > 14, `${f1(b.speed)} m/s after 2.5 s`);
+  const h0 = b.h; pad.steer = 0.4; pad.throttle = 0.4; let up = 1; run(sim, 0.8, () => { up = Math.min(up, b.up); });
+  check('steer + turns right and stays upright', Math.sin(b.h - h0) < -0.1 && up > 0.99, `dh ${(b.h - h0).toFixed(2)}`);
+  pad.steer = 0; pad.throttle = 0; pad.brake = 1; run(sim, 3); pad.brake = 0;
+  check('brakes to a stop', Math.abs(b.speed) < 1, f1(b.speed));
+  tap(sim);
+  check('get-off takes a moment', P.state === 'leaving');
+  run(sim, 0.6);
+  check('then stands beside it', P.state === 'idle' && !P.car && !b.driver && Math.hypot(P.x - b.x, P.z - b.z) < 2);
+  stand(sim, b.x + 1.0, b.z); tap(sim); run(sim, 0.8);
+  b.body.setTranslation({ x: -84, y: b.y, z: -30 }, true); b.body.setRotation({ x: 0, y: 1, z: 0, w: 0 }, true);   // north, through the junction into the buildings
+  pad.throttle = 1; run(sim, 8, () => P.state === 'driving'); pad.throttle = 0;
+  check('a hard crash throws the rider off', P.state !== 'driving' && !b.driver, `state ${P.state}`);
+}
+{ // boat: walk the pier, board, float, drive, turn, wake data, get off only by the pier
+  const sim = await fresh(), P = sim.player, pad = sim.pad, b = sim.cars.find(c => c.kind === 'boat');
+  run(sim, 3);
+  check('boat floats at its waterline', Math.abs(b.y - b.T.hy - (WATER_Y - 0.35)) < 0.08, `hull bottom ${f1(b.y - b.T.hy)}`);
+  stand(sim, 40, RAIL_Z - 3); pad.mz = 1; pad.mx = 0; run(sim, 6); pad.mz = 0; run(sim, 0.3);
+  check('you can walk out on the pier', P.z > RAIL_Z + 8 && P.y > PIER.top - 0.05, `z ${f1(P.z)} y ${P.y.toFixed(2)}`);
+  stand(sim, PIER.x1 - 0.4, b.z, PIER.top + 0.05); tap(sim); run(sim, 0.8);
+  check('boards from the pier', P.state === 'driving' && P.car === b);
+  pad.throttle = 1; run(sim, 6);
+  check('motors out to sea', b.speed > 12 && b.z > RAIL_Z + 60, `${f1(b.speed)} m/s z ${f1(b.z)}`);
+  const h0 = b.h; pad.steer = -1; run(sim, 1.5); pad.steer = 0;
+  check('steer - turns left', Math.sin(b.h - h0) > 0.2, `dh ${(b.h - h0).toFixed(2)}`);
+  pad.throttle = 0; run(sim, 10);
+  tap(sim); run(sim, 0.6);
+  check('no getting off at sea', P.state === 'driving');
+  check('still floats after the run', Math.abs(b.y - b.T.hy - (WATER_Y - 0.35)) < 0.15, `hull bottom ${(b.y - b.T.hy).toFixed(2)}`);
+}
+{ // helicopter: board on the plaza, spin up, climb, fly, sink to land, get out only on the ground
+  const sim = await fresh(), P = sim.player, pad = sim.pad, c = sim.cars.find(c => c.kind === 'heli');
+  run(sim, 1);
+  stand(sim, ...side(c)); tap(sim); run(sim, 0.8);
+  check('boards the helicopter', P.state === 'driving' && P.car === c, `state ${P.state}`);
+  pad.handbrake = true; run(sim, 1.5);
+  check('no lift before the rotor spins up', c.alt < 0.3, `alt ${f1(c.alt)} rpm ${c.rpm.toFixed(2)}`);
+  run(sim, 5);
+  check('climbs on Space', c.alt > 15, `alt ${f1(c.alt)}`);
+  pad.handbrake = false; tap(sim); run(sim, 0.5);
+  check('no getting out in the air', P.state === 'driving');
+  const x0 = c.x, z0 = c.z; pad.throttle = 1; run(sim, 3); pad.throttle = 0;
+  check('flies forward', Math.hypot(c.x - x0, c.z - z0) > 40, `${f1(Math.hypot(c.x - x0, c.z - z0))} m in 3 s`);
+  pad.run = true; run(sim, 12, () => c.alt > 0.2); pad.run = false; run(sim, 2);
+  check('lands when it sinks', c.alt < 0.3 && Math.hypot(c.vx, c.vz) < 1, `alt ${f1(c.alt)}`);
+  tap(sim); run(sim, 0.5);
+  check('gets out on the ground', P.state === 'idle' && !c.driver);
+  run(sim, 4);
+  check('rotor spins down, it stays put', c.rpm < 0.3 && c.alt < 0.3, `rpm ${c.rpm.toFixed(2)}`);
+}
+{ // multiplayer: two players on two vehicles at once
+  const sim = await createSim(RAPIER, { solo: false }), A = sim.join('a'), B = sim.join('b');
+  const bikes = sim.cars.filter(c => c.kind === 'bike');
+  const put = (q, c) => { q.body.setTranslation({ x: c.x + 1, y: 0.3, z: c.z }, true); q.body.setLinvel({ x: 0, y: 0, z: 0 }, true); };
+  run(sim, 0.3); put(A, bikes[0]); put(B, bikes[1]); run(sim, 0.3);
+  A.pad.enter = B.pad.enter = true; sim.step(); A.pad.enter = B.pad.enter = false; run(sim, 0.8);
+  check('two players ride two bikes', A.car === bikes[0] && B.car === bikes[1] && A.state === 'driving' && B.state === 'driving', `${A.state} ${B.state}`);
+  A.pad.throttle = 1; run(sim, 2);
+  check('each bike follows its own pad', Math.abs(bikes[0].speed) > 6 && Math.abs(bikes[1].speed) < 1, `${f1(bikes[0].speed)} ${f1(bikes[1].speed)}`);
+}
+process.exit(failed ? 1 : 0);
