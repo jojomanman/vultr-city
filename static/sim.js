@@ -460,7 +460,8 @@ export async function createSim(R, { seed = 7 } = {}) {
   }
   function autoDrive(P, a, goal, direct) {
     const c = P.car;
-    if (!P.path || (!direct && c.stuck > 6)) { c.path = P.path = direct ? [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }] : planRoute(c, goal); c.seg = 0; c.stuck = Math.min(c.stuck, 1.3); }
+    // a route is planned to where the goal was: a moving car or person gets a new one every 12 m it moves
+    if (!P.path || (!direct && (c.stuck > 6 || hyp(goal.x - P.goalAt.x, goal.z - P.goalAt.z) > 12))) { c.path = P.path = direct ? [{ x: c.x, z: c.z }, { x: goal.x, z: goal.z }] : planRoute(c, goal); P.goalAt = { x: goal.x, z: goal.z }; c.seg = 0; c.stuck = Math.min(c.stuck, 1.3); }
     if (direct) { c.path[1].x = goal.x; c.path[1].z = goal.z; }
     const f = follow(c, 5 + Math.abs(c.speed) * 0.4), plan = { speed: direct ? a.speed : Math.min(a.speed, 6 + f.left * 2.2), mode: a.name };
     trackStuck(c, plan.speed);
@@ -477,6 +478,11 @@ export async function createSim(R, { seed = 7 } = {}) {
     const done = () => { a.status = 'done'; }, fail = why => { a.status = 'failed'; a.why = why; };
     const onFoot = ['walk_to', 'run_to', 'attack', 'enter_vehicle', 'exit_vehicle'].includes(a.name);
     if (P.car && onFoot) {   // asked for something on foot while driving: stop and get out first
+      if (a.name === 'enter_vehicle' && hyp(a.tgt.car.x - P.car.x, a.tgt.car.z - P.car.z) > 20) {   // swapping cars: drive up to the other one
+        autoDrive(P, a, a.tgt.car, false);
+        if (a.t > 90) fail('could not reach the car');
+        return;
+      }
       applyControls(P.car, { brake: 1 }); sim.drive = null;
       if (exitCar(P) && a.name === 'exit_vehicle') done();
       return;
@@ -497,7 +503,7 @@ export async function createSim(R, { seed = 7 } = {}) {
         break;
       }
       case 'enter_vehicle':
-        if (a.tgt.car.brain && a.t > 25) return fail('could not catch the car: try a parked one or one coming towards you');
+        if (a.tgt.car.brain && (a.chase = (a.chase || 0) + DT) > 25) return fail('could not catch the car: try a parked one or one coming towards you');
         enterStep(P, a.tgt.car); break;
       case 'exit_vehicle': done(); break;
       case 'drive_to': {

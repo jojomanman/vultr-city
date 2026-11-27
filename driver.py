@@ -23,7 +23,7 @@ State: "cars", "people" and "places" list ids with dist (m) and compass dir; "do
 An executor carries out your action between your decisions (it walks, fights and drives the route), so choose one action and keep it until its status is done or failed, unless something better or dangerous comes up. Sending the same action and target again keeps it going. If "doing" failed, read its "problem" and choose differently.
 Reply with ONLY one JSON object, no prose:
 {"goal": "what you are up to, max 10 words", "action": "walk_to" | "run_to" | "attack" | "enter_vehicle" | "exit_vehicle" | "drive_to" | "ram" | "flee" | "wait", "target": an id from cars, people or places, or null, "speed": km/h 20-140 when driving, "why": "the reason, max 10 words"}
-walk_to / run_to: any id. attack: a person id, fights until they are down. enter_vehicle: a car id, takes it (pulls the driver out). exit_vehicle: get out. drive_to: a place, car or person id, needs a car. ram: a car or person id, needs a car. flee: run from attackers. wait: do nothing.
+walk_to / run_to: any id. attack: a person id, fights until they are down. enter_vehicle: a car id, takes it (pulls the driver out); from inside a car it drives you up to that car and swaps. exit_vehicle: get out. drive_to: a place, car or person id, needs a car. ram: a car or person id, needs a car. flee: run from attackers. wait: do nothing.
 Play with your own style and vary what you do; do not repeat one loop forever."""
 
 
