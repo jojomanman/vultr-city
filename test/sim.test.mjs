@@ -196,6 +196,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
     check('sitters sit on a bench, one each, then walk on', sat.size > 0 && stood.size > 0 && !shared, `${sat.size} sat, ${stood.size} got up`);
     check('diners queue at the noodle bar, at most 4', queued.size > 0 && maxLine <= 4, `${queued.size} queued, longest line ${maxLine}`);
     const line = sim2.crowd().split('\n'), id = line[0].split(' ')[0];
+    const brawls = sim2.feed.filter(f => f.text.includes('starts a fight')).length;
+    const walking = sim2.peds.filter(p => p.state === 'walk' && !p.rag && p.hp > 50), a = walking[0], b = walking.slice(1).sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z))[0], hp0 = a.hp + b.hp;
+    sim2.order(a.id, 'fight', b.id); let fights = 0;
+    run(sim2, 12, () => { if (a.foe === b && b.foe === a) fights++; });
+    check('a street fight between two people: they trade blows', fights > 60 && a.hp + b.hp < hp0 && brawls > 0, `${(hp0 - a.hp - b.hp).toFixed(0)} hp lost, ${(fights / 60).toFixed(1)} s fighting; ${brawls} fights started on their own in 90 s`);
     check('crowd table + orders for an NPC brain', line.length === 30 && sim2.order(id, 'flee', 'you') && sim2.peds.find(p => p.id === id).state === 'flee' && !sim2.order(id, 'dance') && !sim2.order('nobody', 'walk'), line[0]);
   }
 }
