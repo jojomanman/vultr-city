@@ -88,6 +88,20 @@ counted as stuck), 5 loops; after the smart STUCK, map contrast and half turn ra
 "behind left 179 deg" it answers 95550n (full ahead) and circles. Next: a trained or better controller (Jev), or answer
 examples that cover "behind, far".
 
+Same evening, on Jonas's words of 18:50, 19:02 and 19:05:
+- Player count: HUD top left and the tab title show "N players online · M AI" from the roster (`ai` = that player's model
+  has the pad; the pad upload says so and the world re-sends the roster when it changes).
+- The model plays in the shared city too (`?ai=1` or the button): the mirror's `sim.time` follows the server's clock. It
+  stood at 0, so the AI's progress track never sampled, there was no target and the controller was told "arrived, stand".
+- Both on the pad (`share` in main.js): while the model plays, the player's keys/touch win on the controls they press and
+  for 1 s after; the heading reads "You + <model> on the controls". The model keeps the aim.
+- Grenades come back one per 5 s up to the six a player starts with (on the server, per player; crates still go to 9).
+- Controller prompt: the state line carries `turn_needed_deg` (signed, minus = left) and driver.SHOTS has 14 hand-picked
+  lines for a route behind or hard to a side. Live probe 19:00: 5 of 5 "behind" lines answered stand + turn to the right
+  side (before: full forward, the circling). Still loose: "hard right 85 deg" got MOVE 6 without a turn once.
+- Scenes: `test/scenes/ai.js` (does the model move the character, 30 s), `test/scenes/share.js` (player over model,
+  grenade refill), `test/scenes/mp.js` (two tabs).
+
 The map (round 4): a park (west) and a plaza with a fountain (east) instead of two building blocks, alleys and lots in
 the long strips. Things that break: shopfront and bus-stop glass, crates (drop cash, a grenade or a medkit), fence
 segments, lamp posts, hydrants (a 6 s water jet that pushes things); ramming a prop dents the car. People are
