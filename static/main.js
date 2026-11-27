@@ -142,8 +142,8 @@ async function decide(now, frame) {
     if (!d.target && d.verdict === 'doing') d.target = AI.intent.target;
     if (d.verdict === 'failed' && young) d.verdict = 'doing';
     AI.intent = d;
-    if (j.intent.verdict === 'done' && AI.stat[AI.active]) { AI.stat[AI.active] = 'done'; AI.active++; AI.stepAt = now; AI.done++; }
-    else if (j.intent.verdict === 'failed' && AI.stat[AI.active]) { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; AI.lost++; }
+    if (j.intent.verdict === 'done' && AI.stat[AI.active] === 'todo') { AI.stat[AI.active] = 'done'; AI.active++; AI.stepAt = now; AI.done++; }
+    else if (j.intent.verdict === 'failed' && AI.stat[AI.active] === 'todo') { AI.stat[AI.active] = 'failed'; AI.failed = `${n.active} (${j.intent.why || j.intent.intent})`; AI.failAt = now; AI.replans++; AI.lost++; }
   } catch (e) { fail(e, now); } finally { AI.busy.decide = false; }
 }
 /* The controller's five bars onto the pad, read in the character's own frame (MOVE along the aim, STRAFE across it, TURN
@@ -187,6 +187,19 @@ function bigEvent() {
   AI.seen = { knocked: st.knocked, delivered: st.delivered, car: car || AI.seen.car };
   return e;
 }
+/* A step the game itself shows is complete is done, whatever the decider says: in the round p-ai4 baseline it called "steal
+   bike16" failed while riding bike16, and "exit the SUV" never ended because its target was the chop shop. Only outcomes the
+   sim can prove: in the named car, the named person down, out of a car, at the named place, a car sold, a barrel gone. */
+function proven() {
+  const w = AI.plan.steps[AI.active].toLowerCase(), P = sim.player, g = ego.target, o = g && g.o, onFoot = P.state !== 'driving';
+  if (/steal|get in|hijack|jack|take (the |a )?(car|bike|suv|truck)/.test(w)) return !onFoot && (!g || g.kind !== 'car' || P.car === o);
+  if (/get out|exit|leave the|bail|on foot/.test(w)) return onFoot;
+  if (/sell|chop/.test(w)) return sim.stats.delivered > AI.stepStats.delivered;
+  if (g && g.kind === 'ped' && /knock|kill|beat|take .*down|rob|mug|attack|punch|shoot|fight/.test(w)) return !!o.rag && o.hp <= 0;
+  if (g && g.kind === 'barrel') return !!o.gone;
+  if (g && g.kind === 'place') return Math.hypot(g.x - (P.car || P).x, g.z - (P.car || P).z) < (onFoot ? 2.5 : 8);
+  return false;
+}
 function brain(now) {
   const due = {
     control: AI.ctl.flying < AI.ctl.lanes && now - AI.ctl.sent > Math.max(1000 / Math.min(CTL_HZ, AI.ctl.rate), (med(AI.ctl.lat) || 600) / AI.ctl.lanes),
@@ -194,11 +207,15 @@ function brain(now) {
     plan: !AI.busy.plan && now - AI.lastPlan > 1500 && (!AI.plan || AI.active >= AI.plan.steps.length || AI.failed || AI.event || (now - AI.lastPlan > PLAN_EVERY && !ego.closing)),
   };
   AI.event = AI.event || bigEvent();
+  if (AI.plan && AI.stat[AI.active] === 'todo' && now - AI.stepAt > 500) {
+    if (AI.stepStats?.step !== AI.plan.steps[AI.active] + AI.active) AI.stepStats = { step: AI.plan.steps[AI.active] + AI.active, delivered: sim.stats.delivered };
+    else if (proven()) { AI.stat[AI.active] = 'done'; AI.active++; AI.stepAt = now; AI.done++; AI.lastDecide = -1e9; }
+  }
   /* Changing its mind (Jonas 19:31 "changing ones mind after 10 s or if not succeesing to walk somewhere"): 10 s without the
      step's target getting nearer fails the step like a "failed" verdict, and the planner picks another way or another goal.
      The step itself must be 10 s old too (a new step on the same target inherits the clock), and 3 m off: near it the
      step is about doing, not walking. */
-  if (AI.plan && AI.stat[AI.active] && !AI.failed && ego.target && ego.noProgress >= GIVE_UP_S && now - AI.stepAt >= GIVE_UP_S * 1000 && ego.dist > 3) {
+  if (AI.plan && AI.stat[AI.active] === 'todo' && !AI.failed && ego.target && ego.noProgress >= GIVE_UP_S && now - AI.stepAt >= GIVE_UP_S * 1000 && ego.dist > 3) {
     AI.stat[AI.active] = 'failed'; AI.failAt = now; AI.replans++; AI.lost++;
     AI.failed = `${AI.plan.steps[AI.active]} (no progress toward ${ego.target.key} for ${GIVE_UP_S} s${ego.blocked ? `, blocked by a ${ego.blocked}` : ''})`;
     AI.gaveUp = { at: now, text: `changed mind: no progress ${GIVE_UP_S} s` };

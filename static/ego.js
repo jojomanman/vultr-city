@@ -10,6 +10,9 @@
 import { NODES, EDGES, PLACES, ROAD_HW } from './sim.js';
 
 const HIST_S = 10, SAMPLE_S = 0.25, LOOP_S = 20, PED_R = 0.35, VIEW_R = 5, LOOK_S = 1.5, CAR_VIEW_R = 30, DETOUR_M = 30;
+/* For the controller's cues (same rates as driver.py's TURN_DEG_S, WALK, RUN, CAR_BRAKE): main.js turns the aim at half the
+   pad's 100 deg/s, and an answer is ~0.6 s old when it lands. */
+const TURN_RAD_S = 50 * Math.PI / 180, WALK = 2.3, RUN = 5.2, CAR_BRAKE = 8, LAG_S = 0.6, HIT_M = 1.3, LEAD_MAX_S = 3;
 const RAYS = ['ahead', 'ahead-right', 'right', 'behind-right', 'behind', 'behind-left', 'left', 'ahead-left'];
 const m0 = v => Math.round(v) || 0, wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), deg = a => Math.round(a * 180 / Math.PI), hyp = Math.hypot;
 const side = b => { const a = Math.abs(b), w = b < 0 ? 'left' : 'right'; return a < 3 ? 'ahead' : `${a < 10 ? 'slightly ' + w : a < 45 ? w : a < 100 ? 'hard ' + w : 'behind ' + w} ${a} deg`; };
@@ -181,7 +184,16 @@ export function createEgo(sim) {
   ego.track = (key, reach = 1.5) => {
     const B = body(), t = sim.time;
     if (hist.length && t - hist[hist.length - 1].t < SAMPLE_S) return;
-    const g = goal(key, B.c), sol = solids(B), R = viewR(B);
+    const sol = solids(B), R = viewR(B);
+    let g = goal(key, B.c);
+    /* A moving person is led: the route goes to where they will be when a runner gets there (at most 3 s on), not to where
+       they are. Heading for the person itself, every chase overshot behind them and circled (round p-ai4 baseline). */
+    const tv = g && was && was.key === key && t > was.t ? { x: (g.x - was.x) / (t - was.t), z: (g.z - was.z) / (t - was.t) } : { x: 0, z: 0 };
+    ego.targetV = hyp(tv.x, tv.z);
+    if (g && g.kind === 'ped' && ego.targetV > 0.5) {
+      const s = Math.min(LEAD_MAX_S, hyp(g.x - B.o.x, g.z - B.o.z) / RUN);
+      g = { ...g, x: g.x + tv.x * s, z: g.z + tv.z * s, rx: g.x, rz: g.z };
+    }
     ego.solids = sol;
     ego.target = g; ego.route = g ? route(B.o, g, sol.filter(s => s.kind === 'building')) : [];
     const pad = B.c ? B.c.T.hx + 0.3 : PED_R + 0.15, cell = B.c ? 1 : 0.5, local = sol.filter(s => (!g || s.o !== g.o) && hyp(s.x - B.o.x, s.z - B.o.z) < DETOUR_M + 30);
@@ -200,8 +212,8 @@ export function createEgo(sim) {
     const arrived = ego.dist !== null && hyp(g.x - B.o.x, g.z - B.o.z) < reach, sec = hist.find(p => t - p.t <= 1.05);
     const still = !sec || hyp(B.o.x - sec.x, B.o.z - sec.z) < 0.4;
     /* The give-up clock runs only toward a target that stands still (George 27 Nov): a chase that keeps its gap is not a failed step. */
-    const fled = g && was && was.key === key && hyp(g.x - was.x, g.z - was.z) > 0.3 * (t - was.t);
-    was = g && { key, x: g.x, z: g.z, t };
+    const fled = ego.targetV > 0.3;
+    was = g && { key, x: g.rx ?? g.x, z: g.rz ?? g.z, t };
     if (ego.dist === null || arrived || fled || ego.dist < best - 0.5) { best = ego.dist ?? Infinity; bestAt = t; }
     ego.noProgress = t - bestAt;   // main.js gives the step up at 10 s
     if (ego.dist === null || arrived || ego.dist < lastBest - 0.5 || !still) { lastBest = Math.min(lastBest, ego.dist ?? Infinity); ego.stuck = 0; }
@@ -229,7 +241,7 @@ export function createEgo(sim) {
 
   /* What the plan's L3 intent asks of the hands, as the r5-bars state line ends: the action and whether it can be done now. */
   function want(intent, B, g, sense) {
-    const w = String(intent || '').toLowerCase(), q = g && rel(g.x, g.z, B), d = q ? hyp(q.r, q.f) : 0;
+    const w = String(intent || '').toLowerCase(), q = g && rel(g.rx ?? g.x, g.rz ?? g.z, B), d = q ? hyp(q.r, q.f) : 0;
     if (!g) return 'arrived, stand';
     if (B.c) {
       if (g.kind === 'place') return d < 6 ? 'arrived, stop' : 'drive there';
@@ -244,10 +256,26 @@ export function createEgo(sim) {
       if (sense.weapon === 'fists') return 'shoot: no gun in hand';
       return sim.clearLine(B.o.x, B.o.z, g.x, g.z) ? `shoot: clear shot, target ${side(bearing(q))}, el 0` : 'shoot: no clear shot';
     }
-    return d < 1.3 ? 'hit: in reach' : 'hit: not in reach';
+    return d < HIT_M ? 'hit: in reach' : `hit: not in reach, ${d.toFixed(1)} m, needs ${HIT_M}`;
   }
   /* The controller's question: the r5-bars line (driver.SHOTS are in this exact format), with LOOP next to STUCK and the
      route's bearing once more as a signed number: flash mixed up the sides from the words alone. */
+  /* Cues for what the controller got wrong most (round p-ai4 baseline, 3 x 90 s): it held full speed and a hard turn toward a
+     target inside its own turning circle and orbited it; ran past people it was about to hit; drove into what its brakes
+     could no longer stop for. Each cue is a fact about the next second; the inputs stay the model's. */
+  function cues(B, r, rays) {
+    const v = ego.speed ?? 0, out = [];
+    if (B.c) {
+      const stop = v * LAG_S + v * v / (2 * CAR_BRAKE), near = Math.min(rays[0], rays[1], rays[7]);
+      if (v > 1 && near < stop + 1) out.push(`brake now: stopping takes ${metres(stop)} m, ${metres(near)} m free ahead`);
+      return out;
+    }
+    const d = r && hyp(r.r, r.f), b = r ? Math.abs(bearing(r)) : 0, circle = Math.max(v, WALK) / TURN_RAD_S;
+    if (r && b > 45 && d < 2 * circle + 1) out.push(`inside turning circle: turn on the spot first (MOVE 5)`);
+    if (r && d < 3 && v > WALK + 0.5 && ego.target && ego.target.kind !== 'place') out.push(`slow down: ${metres(d)} m to go`);
+    if (ego.targetV > 0.5) out.push(`target moving ${ego.targetV.toFixed(1)} m/s, route leads to where it will be`);
+    return out;
+  }
   ego.line = (intent, sense) => {
     const B = body(), g = ego.target, wp = ego.route[0];
     const r = wp ? rel(wp.x, wp.z, B) : null, turn = Math.round((ego.turn || 0) / 10) * 10;
@@ -255,7 +283,7 @@ export function createEgo(sim) {
       `rays ${Math.round(ego.view)} m: ${ego.rays.map((d, i) => `${RAYS[i]} ${metres(d)}`).join(', ')}`,   // each named: unnamed, flash read the first number as ahead
       `v ${(ego.speed ?? 0).toFixed(1)}`, Math.abs(turn) < 10 ? 'turning no' : `turning ${turn < 0 ? 'right' : 'left'} ${Math.abs(turn)}`,
       ...(ego.blocked ? [`blocked_ahead ${ego.blocked}`] : []), ego.flag(), r ? `route ${side(bearing(r))}, ${Math.max(1, Math.round(hyp(r.r, r.f)))} m, ${ego.closing ? 'closing' : 'not closing'}` : 'route none', `turn_needed_deg ${r ? bearing(r) : 0}`,
-      want(intent, B, g, sense)].join(' | ');
+      ...cues(B, r, ego.rays), want(intent, B, g, sense)].join(' | ');
   };
 
   /* The decider's text: own state in world coordinates, then everything near in its own frame (x right, y ahead, metres). */
