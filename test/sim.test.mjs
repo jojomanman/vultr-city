@@ -1,7 +1,6 @@
 // The game rules without a browser: node test/sim.test.mjs. Each check prints one line; exit code 1 on any failure.
 import RAPIER from '../static/vendor/rapier.es.js';
 import { createSim, groundH, CURB } from '../static/sim.js';
-import { pilot, idle } from '../static/pilot.js';
 
 await RAPIER.init();
 let failed = 0;
@@ -82,30 +81,11 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   run(sim, 4.5, watch);
   check('a burning car explodes', car.blown && booms.length - n0 === 4);
 }
-{ // the AI's two halves: an intent every ~1.5 s (scripted here in place of the model), the pilot writing the pad at 60 Hz
-  const sim = await createSim(RAPIER), P = sim.player, mem = {};
-  const fly = (intent, secs, cond) => until(sim, secs, () => { Object.assign(sim.pad, pilot(sim.sense(intent.stick), intent, mem)); return cond(); });
-  const tIn = fly({ stick: 'car5', speed: 'run', press: 'enter_exit' }, 20, () => P.state === 'driving');
-  check('pilot runs to a parked car and gets in', P.car === sim.cars[4] && P.state === 'driving', `${tIn.toFixed(1)} s`);
-  const c = P.car, z0 = c.z;
-  fly({ stick: 'N', speed: 50 }, 3, () => false);
-  check('car turns round to the compass heading it was given', true);
-  const tN = fly({ stick: 'N', speed: 50 }, 40, () => c.z < -40);
-  const tShop = fly({ stick: 'chop_shop', speed: 45 }, 40, () => sim.cash > 0);
-  check('pilot holds a heading up the avenue, then steers to the chop shop and sells', sim.cash > 0 && !P.car, `north ${tN.toFixed(1)} s from z=${z0.toFixed(0)}, shop ${tShop.toFixed(1)} s, crashes ${sim.stats.crashes}, cash ${sim.cash}, car ${c.x.toFixed(0)},${c.z.toFixed(0)}`);
-  const foe = sim.peds.filter(p => p.state === 'walk').sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0], cashF = sim.cash, carried = foe.wallet;
-  let n = 0;
-  const tFight = until(sim, 90, () => { const intent = fly.i = (n++ % 90 ? fly.i : { stick: foe.id, speed: 'run', press: n % 180 < 90 ? 'punch' : 'kick' }); Object.assign(sim.pad, pilot(sim.sense(intent.stick), intent, mem)); return foe.hp <= 0; });
-  check('pilot chases a person down and knocks them out with fists', foe.hp <= 0 && foe.rag && sim.cash === cashF + carried, `${tFight.toFixed(1)} s, ${Math.hypot(foe.x - P.x, foe.z - P.z).toFixed(0)} m apart`);
-  const mark = sim.peds.filter(p => !p.rag && p.state !== 'driving').map(p => ({ p, d: Math.hypot(p.x - P.x, p.z - P.z) })).sort((a, b) => a.d - b.d)[0].p, kos = sim.stats.kos, shots = sim.stats.shots;
-  P.body.setTranslation({ x: -82, y: 0.2, z: -30 }, true); mark.body.setTranslation({ x: -80, y: 0.2, z: -21 }, true); mark.state = 'walk'; sim.step();   // both out on West Ave: a free line of fire
-  const tShoot = fly({ stick: mark.id, press: 'shoot' }, 15, () => sim.stats.kos > kos);
-  check('pilot swings the aim onto a person and shoots them down', mark.hp <= 0 && sim.stats.shots - shots >= 2, `${tShoot.toFixed(1)} s, ${sim.stats.shots - shots} rounds`);
-  run(sim, 24);
-  check('knocked-out person gets up again', !foe.rag && foe.state !== 'down');
+{ // the compact state the AI is shown, and a character that is knocked out
+  const sim = await createSim(RAPIER), P = sim.player;
+  run(sim, 2);
   const d = sim.describe();
   check('describe() is compact and complete', JSON.stringify(d).length < 2700 && d.cars.length === 7 && d.places.length === 5 && d.state === 'on foot' && d.weapon === 'pistol' && d.reach === 22 && 'clear' in d.people[0], `${JSON.stringify(d).length} chars`);
-  Object.assign(sim.pad, idle());
   P.hp = 5; const tough = sim.peds.find(p => p.state === 'walk'); tough.body.setTranslation({ x: P.x + 1, y: 0.2, z: P.z }, true); sim.step(); tough.state = 'fight'; tough.t = 0; tough.hp = 100;
   until(sim, 20, () => sim.stats.knocked > 0);
   check('player knocked out respawns at the hotel', sim.stats.knocked === 1 && P.hp === 100, `hp ${P.hp}`);
@@ -116,5 +96,21 @@ const until = (sim, secs, cond) => run(sim, secs, () => !cond());
   const ms = (performance.now() - t0) / (180 * 60), bad = sim.cars.filter(c => !isFinite(c.x) || c.y < -1 || c.y > 4 || Math.abs(c.x) > 100), wrecks = sim.cars.filter(c => c.damage >= 1).length;
   check('3 min soak: finite, on the map', bad.length === 0 && sim.peds.every(p => isFinite(p.x) && Math.abs(p.x) < 100), `${ms.toFixed(2)} ms/step, wrecks ${wrecks}, max damage ${Math.max(...sim.cars.map(c => c.damage)).toFixed(2)}`);
   check('step cost leaves room for 60 fps', ms < 4, `${ms.toFixed(2)} ms`);
+}
+{ // brain: what the controller model senses, and that the pad alone moves the character (Jev's answers become exactly these values)
+  const sim = await createSim(RAPIER), P = sim.player, pad = sim.pad;
+  run(sim, 2);
+  const foe = sim.peds.find(p => p.state === 'walk'), left = Math.PI / 2;
+  foe.body.setTranslation({ x: P.x + 6 * Math.sin(P.h + left), y: 0.2, z: P.z + 6 * Math.cos(P.h + left) }, true); sim.step();
+  const s = sim.sense(foe.id);
+  check('sense(): target 90 deg left of the nose, aim offset, distance', /^(8\d|9\d) deg left$/.test(s.target.nose) && s.target.kind === 'ped' && Math.abs(s.target.dist - 6) <= 1 && !s.driving, JSON.stringify(s.target));
+  check('sense(): free metres on four sides, compass facing, no route', ['ahead', 'left', 'right', 'behind'].every(k => s.free[k] > 0 && s.free[k] <= 30) && /^[NESW]{1,2}$/.test(s.facing) && !('rays' in s) && JSON.stringify(s).length < 400, JSON.stringify(s));
+  check('sense(): unknown target is null, compass target has no distance', sim.sense('nobody').target === null && sim.sense('E').target.dist === null);
+  const x0 = P.x, z0 = P.z, h = P.h;
+  pad.mx = Math.sin(h + left); pad.mz = Math.cos(h + left); pad.run = true; run(sim, 1);
+  check('the move stick alone walks the character to its left', (P.x - x0) * Math.sin(h + left) + (P.z - z0) * Math.cos(h + left) > 2, `${Math.hypot(P.x - x0, P.z - z0).toFixed(1)} m`);
+  pad.mx = pad.mz = 0; pad.run = false; run(sim, 0.5);
+  const aim0 = P.aim; pad.look = 1; run(sim, 0.5); pad.look = 0;
+  check('the aim stick alone turns the aim to the left', ((P.aim - aim0 + 3 * Math.PI) % (2 * Math.PI) - Math.PI) > 1.5, `${(P.aim - aim0).toFixed(2)} rad`);
 }
 process.exit(failed ? 1 : 0);
