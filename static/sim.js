@@ -159,6 +159,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     const X0 = -104, X1 = 104, Z0 = -80, Z1 = 80, nx = (X1 - X0) * 2, nz = (Z1 - Z0) * 2, hts = new Float32Array((nx + 1) * (nz + 1));
     for (let j = 0; j <= nx; j++) for (let i = 0; i <= nz; i++) hts[i + j * (nz + 1)] = groundH(X0 + j / 2, Z0 + i / 2);
     world.createCollider(R.ColliderDesc.heightfield(nz, nx, hts, { x: X1 - X0, y: 1, z: Z1 - Z0 }).setFriction(1).setCollisionGroups(grp(G_WORLD, 0xffff)));
+    world.createCollider(R.ColliderDesc.cuboid(400, 1, 400).setTranslation(0, -6, 0).setFriction(1).setCollisionGroups(grp(G_WORLD, 0xffff)));   // under the seabed and past the heightfield's edge: nothing falls forever
     const box = (x, y, z, hx, hy, hz, of) => { if (y + hy > 0.6) walls.push({ x, z, hx, hz, of }); return world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(0.3).setCollisionGroups(grp(G_WORLD, 0xffff))); };
     for (const b of map.buildings) box(b.x, b.h / 2, b.z, b.w / 2, b.h / 2, b.d / 2);
     for (const l of map.lamps) l.col = box(l.x, 2.5, l.z, 0.11, 2.5, 0.11, l);
@@ -873,6 +874,17 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     s.target = { id: key, kind: t.kind === 'car' && t.car === c ? 'own car' : t.kind, dist: Math.round(hyp(q.x - o.x, q.z - o.z)), ...(c ? { nose: off(fwd - want) } : { screen: off(fwd - want), aim: off(P.aim - want) }) };
     return s;
   };
+  /* A player off the heightfield or sunk under it (seen live: one fell forever outside the map) is put back by the
+     fountain after 2 s, out of any ragdoll. */
+  function rescue(P) {
+    const t = P.rag ? P.rag[0].translation() : P, out = Math.abs(t.x) > 103 || Math.abs(t.z) > 79 || t.y < groundH(t.x, t.z) - 2.5;
+    P.lost = out && P.state !== 'driving' ? (P.lost || 0) + DT : 0;
+    if (P.lost < 2) return;
+    P.lost = 0; if (P.rag) unrag(P); P.state = 'idle'; P.t = 0;
+    const x = map.fountain.x + 6, z = map.fountain.z;
+    P.body.setTranslation({ x, y: groundH(x, z) + 0.05, z }, true); P.body.setLinvel({ x: 0, y: 0, z: 0 }, true); P.x = x; P.z = z;
+    sim.events.push({ type: 'respawn' });
+  }
   function playerStep(P) {
     P.t += DT; P.cd -= DT; P.air -= DT;
     if (P.hp < 100 && sim.time - P.lastHit > 6 && !P.rag) P.hp = Math.min(100, P.hp + 2.5 * DT);
@@ -1102,7 +1114,7 @@ export async function createSim(R, { seed = 7, solo = true } = {}) {
     sim.time += DT; sim.events.length = 0;
     brawl(); distract();
     for (const p of sim.peds) if (p.state !== 'driving' && p.state !== 'ride') p.cop ? police.copBrain(p) : pedBrain(p);
-    for (const P of sim.players) { P.tick = P.tick + 1 & 0xffff; playerStep(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
+    for (const P of sim.players) { P.tick = P.tick + 1 & 0xffff; playerStep(P); rescue(P); if (P.grenades >= POUCH) P.refill = 0; else if ((P.refill += DT) >= REFILL_S) { P.grenades++; P.refill = 0; } }
     for (const p of everyone()) strikes(p);
     for (const c of sim.cars) {
       if (c.off) continue;   // a police car waiting in the pool
