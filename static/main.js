@@ -9,6 +9,7 @@ import RAPIER from './vendor/rapier.es.js';
 import { createSim } from './sim.js';
 import { createEgo } from './ego.js';
 import { createGfx } from './gfx.js';
+import { createSound } from './sound.js';
 
 const $ = id => document.getElementById(id), DT = 1 / 60, DECIDE_EVERY = 1800, PLAN_EVERY = 60000, CTL_HZ = 6, CAM_EVERY = 3, MAP = 320, TURN_GAIN = 0.5, TAP_MS = 150, TAPS = ['throw', 'jump', 'enter', 'swap'], params = new URLSearchParams(location.search);
 await RAPIER.init();
@@ -68,7 +69,7 @@ function tell(now) {
   net.ws.send(p); net.sent = p; net.sentAt = now;
 }
 if (net.on) { net.sim = sim; roster(); sim.player = sim.players.find(q => q.id === net.id); sim.pad = sim.player.pad; }
-const gfx = await createGfx(canvas, sim), ego = createEgo(sim);
+const gfx = await createGfx(canvas, sim), ego = createEgo(sim), sound = createSound(sim);
 const session = Math.random().toString(36).slice(2, 12);
 const idle = () => ({ mx: 0, mz: 0, run: false, punch: false, kick: false, jump: false, enter: false, swap: false, shoot: false, throw: false, look: 0, steer: 0, throttle: 0, brake: 0, handbrake: false });
 const IDLE_INTENT = { intent: '', target: null, verdict: 'doing', why: '' };
@@ -341,7 +342,7 @@ function frame(now) {
     if (acc > DT * 4) acc = 0;
   }
   sim.events.splice(0, Infinity, ...events);   // every step's events reach the effects, not only the last step's
-  gfx.render(dt);
+  gfx.render(dt); sound();
   ego.track(sim.mode === 'ai' ? AI.intent.target : null);
   if (sim.mode === 'ai' && !document.hidden) brain(now);
   if (now - hudAt > 120) { hudAt = now; hud(); }
