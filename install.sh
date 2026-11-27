@@ -23,9 +23,14 @@ chown -R city:city "$DEST"
 if [ -n "${VULTR_INFERENCE_KEY:-}" ]; then
   umask 077
   # CITY_JEV_URL: the llama-server with the Jev controller model; empty = the Vultr flash model holds the pad, labelled "Jev offline".
-  printf 'VULTR_INFERENCE_KEY=%s\nCITY_HOST=%s\nCITY_PORT=%s\nCITY_JEV_URL=%s\n' "$VULTR_INFERENCE_KEY" "${CITY_HOST:-127.0.0.1}" "${CITY_PORT:-8620}" "${CITY_JEV_URL:-}" > "$ENV"
+  # CITY_GPU_ALLOW: this VM's public IPv4, the only address the on-demand GPU (gpu.py) lets in.
+  printf 'VULTR_INFERENCE_KEY=%s\nCITY_HOST=%s\nCITY_PORT=%s\nCITY_JEV_URL=%s\nCITY_GPU_ALLOW=%s\n' "$VULTR_INFERENCE_KEY" "${CITY_HOST:-127.0.0.1}" "${CITY_PORT:-8620}" "${CITY_JEV_URL:-}" "${CITY_GPU_ALLOW:-}" > "$ENV"
   umask 022
 fi
+
+# The Vultr account key for the on-demand GPU stays root-only; systemd hands the service a copy. No file = no GPU.
+GPU_KEY=/etc/vultr-city-gpu.key
+CRED=$([ -f $GPU_KEY ] && echo "LoadCredential=vultr-api:$GPU_KEY" || true)
 
 cat > /etc/systemd/system/vultr-city.service <<UNIT
 [Unit]
@@ -38,6 +43,7 @@ Group=city
 EnvironmentFile=$ENV
 WorkingDirectory=$DEST
 ExecStart=$DEST/.venv/bin/python app.py
+$CRED
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 MemoryMax=800M
