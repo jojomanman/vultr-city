@@ -10,6 +10,7 @@ import { UnrealBloomPass } from './vendor/addons/postprocessing/UnrealBloomPass.
 import { GTAOPass } from './vendor/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
 import { buildWorld } from './world.js';
+import { CURB } from './sim.js';
 import { createActors } from './actors.js';
 
 export const QUALITY = {   // scale = cap on device pixel ratio, mirror = wet-road pass size relative to the frame
@@ -102,6 +103,32 @@ export async function createGfx(canvas, sim) {
   const barrels = sim.barrels.map(() => { const m = new THREE.Mesh(barrelGeo, barrelMat); m.castShadow = true; scene.add(m); return m; });
   const bombGeo = new THREE.SphereGeometry(0.08, 10, 8), bombMat = new THREE.MeshStandardMaterial({ color: 0x2c3a22, roughness: 0.6, emissive: 0xff3010, emissiveIntensity: 0.6 });
   const bombs = Array.from({ length: 6 }, () => { const m = new THREE.Mesh(bombGeo, bombMat); scene.add(m); return m; });
+  // Breakables: a mesh per prop that still stands, a fixed pool for debris, a water column per hydrant. The sim owns all state.
+  const wood = new THREE.MeshStandardMaterial({ color: 0x5a4029, roughness: 0.9 }), glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.22, roughness: 0.05, metalness: 0.9, side: THREE.DoubleSide, depthWrite: false });
+  const hydrantMat = new THREE.MeshStandardMaterial({ color: 0xc8281e, roughness: 0.5, metalness: 0.4 }), poleMat = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.8 });
+  const jetMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fe8ff).multiplyScalar(1.6), transparent: true, opacity: 0.35, depthWrite: false });
+  const PROP = { glass: [new THREE.PlaneGeometry(1, 1), glassMat], crate: [new THREE.BoxGeometry(0.9, 0.9, 0.9), wood], fence: [new THREE.BoxGeometry(4, 1.1, 0.12), wood], hydrant: [new THREE.CylinderGeometry(0.2, 0.25, 0.8, 10).translate(0, 0.4, 0), hydrantMat] };
+  const propViews = sim.props.filter(p => PROP[p.kind]).map(p => {
+    const m = new THREE.Mesh(...PROP[p.kind]); m.castShadow = p.kind !== 'glass' && p.kind !== 'fence';
+    if (p.kind === 'glass') { m.scale.set(p.w, p.h, 1); m.position.set(p.x, 1.7, p.z); }
+    else if (p.kind !== 'crate') m.position.set(p.x, CURB + (p.kind === 'fence' ? 0.55 : 0), p.z);
+    m.rotation.y = Math.atan2(-(p.tz || 0), p.tx || 1); scene.add(m);
+    const jet = p.kind === 'hydrant' ? new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.4, 4.5, 10, 1, true).translate(0, 2.4, 0), jetMat) : null;
+    jet && (jet.position.set(p.x, CURB, p.z), jet.visible = false, scene.add(jet));
+    return { p, m, jet };
+  });
+  const debrisMat = { shard: glassMat, plank: wood, pole: poleMat }, debrisMesh = Array.from({ length: 64 }, () => { const m = new THREE.Mesh(PROP.crate[0], wood); m.visible = false; m.castShadow = true; scene.add(m); return m; });
+  function propViewsStep() {
+    for (const { p, m, jet } of propViews) {
+      m.visible = !p.gone;
+      if (p.kind === 'crate' && !p.gone) { m.position.copy(p.body.translation()); m.quaternion.copy(p.body.rotation()); }
+      if (jet) { jet.visible = p.jet > 0; jet.scale.set(1 + Math.random() * 0.25, Math.min(1, p.jet * 2) * (0.85 + Math.random() * 0.3), 1 + Math.random() * 0.25); }
+    }
+    debrisMesh.forEach((m, i) => {
+      const d = sim.debris[i]; m.visible = !!d;
+      if (d) { m.material = debrisMat[d.kind]; m.scale.set(d.hx * 2, d.hy * 2, d.hz * 2); m.position.copy(d.body.translation()); m.quaternion.copy(d.body.rotation()); }
+    });
+  }
   const flash = new THREE.PointLight(0xff9a3c, 0, 70, 1.6); scene.add(flash);
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
 
@@ -161,6 +188,10 @@ export async function createGfx(canvas, sim) {
         for (let i = 1; i < 10; i++) sparks.emit({ x: e.fx + (e.x - e.fx) * i / 10, y: e.fy + (e.y - e.fy) * i / 10, z: e.fz + (e.z - e.fz) * i / 10, vx: 0, vy: 0, vz: 0, life: 0.09, size: 0.05, r: 10, g: 8, b: 4, a: 1, grav: 0 });
         for (let i = 0; i < 9; i++) sparks.emit({ x: e.x, y: e.y, z: e.z, vx: (Math.random() - 0.5) * 5, vy: Math.random() * 3, vz: (Math.random() - 0.5) * 5, life: 0.25, size: 0.07, r: 7, g: 1.2, b: 0.8, a: 1, grav: 8 });
         shake = Math.min(1, shake + 0.15);
+      } else if (e.type === 'smash') {   // glass flashes and tinkles, wood and hydrants throw dust, a lamp post throws sparks
+        const rnd = Math.random, glass = e.kind === 'glass', lamp = e.kind === 'lamp';
+        for (let i = 0; i < (glass ? 24 : lamp ? 14 : 6); i++) (glass || lamp ? sparks : smoke).emit({ x: e.x + (rnd() - 0.5), y: e.y + rnd() * 0.6, z: e.z + (rnd() - 0.5), vx: (rnd() - 0.5) * 6, vy: 1 + rnd() * 4, vz: (rnd() - 0.5) * 6, life: glass ? 0.5 : 0.9, size: glass ? 0.07 : 0.5, grow: glass ? 0 : 1, r: glass ? 6 : lamp ? 12 : 0.6, g: glass ? 9 : lamp ? 7 : 0.55, b: glass ? 12 : lamp ? 2 : 0.5, a: glass || lamp ? 1 : 0.5, grav: 9 });
+        shake = Math.min(1, shake + 0.1);
       } else if (e.type === 'boom') {   // fireball, burning debris that arcs and falls, a column of black smoke, a flash that lights the street
         const s = e.size / 7, rnd = Math.random;
         for (let i = 0; i < 50; i++) { const a = rnd() * 6.28, u = rnd() * 8 * s; sparks.emit({ x: e.x, y: e.y + 0.4, z: e.z, vx: Math.cos(a) * u, vy: 1 + rnd() * 8 * s, vz: Math.sin(a) * u, life: 0.3 + rnd() * 0.55, size: (0.6 + rnd()) * s, grow: 2.2, r: 14, g: 5.2, b: 1.1, a: 0.85, drag: 3 }); }
@@ -172,6 +203,7 @@ export async function createGfx(canvas, sim) {
     }
     flash.intensity *= Math.exp(-dt * 8);
     barrels.forEach((m, i) => { const b = sim.barrels[i]; m.visible = !b.gone; if (!b.gone) { m.position.copy(b.body.translation()); m.quaternion.copy(b.body.rotation()); } });
+    propViewsStep();
     bombs.forEach((m, i) => { const b = sim.bombs[i]; m.visible = !!b; if (b) m.position.set(b.x, b.y, b.z); });
     for (const c of sim.cars) {
       const s = Math.sin(c.h), k = Math.cos(c.h), sp = Math.hypot(c.vx, c.vz);
@@ -190,7 +222,7 @@ export async function createGfx(canvas, sim) {
     const step = 120 / (Q.shadow || 1024);   // the shadow box moves in whole texels, or its edges shimmer
     sun.target.position.set(Math.round(focus.x / step) * step, 0, Math.round(focus.z / step) * step);
     sun.position.copy(sun.target.position).addScaledVector(SUN, 180);
-    const near = world.lamps.map(l => ({ l, d: (l.bx - focus.x) ** 2 + (l.bz - focus.z) ** 2 })).sort((a, b) => a.d - b.d);
+    const near = world.lamps.filter(l => !l.src.dead).map(l => ({ l, d: (l.bx - focus.x) ** 2 + (l.bz - focus.z) ** 2 })).sort((a, b) => a.d - b.d);
     lampLights.forEach((L, i) => L.position.set(near[i].l.bx, 5.3, near[i].l.bz));
     renderer.shadowMap.needsUpdate = true;
     if (mirror) {   // the scene seen from below the road: what the wet asphalt reflects
